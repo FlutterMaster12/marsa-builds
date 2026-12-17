@@ -43,6 +43,11 @@ cp -a "$BUILDROOT/share/misc/php-spx/assets/web-ui" \
     "$STAGE/share/misc/php-spx/assets/"
 
 cp -a "$BUILDROOT/license/." "$STAGE/license/"
+# The licences of PHP and every bundled library (written by StaticPHP) must ship.
+if [ -z "$(ls -A "$STAGE/license")" ]; then
+    echo "ERROR: no licence files in $BUILDROOT/license" >&2
+    exit 1
+fi
 
 bash "$SCRIPT_DIR/verify.sh" "$STAGE" "$EXTS"
 
@@ -113,6 +118,7 @@ sha = h.hexdigest()
 data = [{
     "path": f"php/{ver}/{osn}-{arch}/{pkg}.tar.gz",
     "file": str(archive),
+    "sha256": sha,
     "meta": {
         "component": "php",
         "version": ver,

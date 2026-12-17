@@ -5,7 +5,7 @@
 # Each package is smoke-tested, must link only to system libraries, and comes with
 # candidates.json for "marsa-dist add". Nothing is signed or published here.
 # Usage: build.sh <valkey|mariadb> <version> <out dir>
-# Sources are verified: Valkey against sources.sha256 (reviewed pin), MariaDB against
+# Sources are verified against sources.sha256 (reviewed pin); MariaDB also against
 # the sha256sums.txt published by archive.mariadb.org. With MARSA_SOURCE_DISCOVERY=1
 # the script only downloads and prints the hash to review and pin.
 set -euo pipefail
@@ -44,7 +44,7 @@ valkey)
   cp src/valkey-server src/valkey-cli "$STAGE/bin/"
   ln -sf valkey-server "$STAGE/bin/redis-server"
   ln -sf valkey-cli "$STAGE/bin/redis-cli"
-  cp COPYING "$STAGE/" 2>/dev/null || cp LICENSE* "$STAGE/" 2>/dev/null || true
+  cp COPYING "$STAGE/" 2>/dev/null || cp LICENSE* "$STAGE/"   # the licence ships with the binaries
   # Smoke test
   P=$((20000 + RANDOM % 1000))
   "$STAGE/bin/valkey-server" --port "$P" --bind 127.0.0.1 --daemonize no --save "" &
@@ -60,10 +60,16 @@ mariadb)
   BASE="https://archive.mariadb.org/mariadb-$VER/source"
   fetch "$BASE/$SRC" "$SRC"
   fetch "$BASE/sha256sums.txt" sums.txt
-  WANT=$(awk -v f="$SRC" '{n=$2; sub(/^\*/,"",n)} n==f {print $1}' sums.txt)
+  WANT=$(awk -v f="$SRC" '{n=$2; sub(/^\*/,"",n); sub(/^\.\//,"",n)} n==f {print $1}' sums.txt)
   GOT=$(sha "$SRC")
   test -n "$WANT" && test "$GOT" = "$WANT" || { echo "sha256 mismatch for $SRC (archive.mariadb.org: $WANT)" >&2; exit 1; }
   echo "PASS: $SRC matches sha256sums.txt from archive.mariadb.org"
+  # The reviewed pin must agree too: a change on the mirror alone is not enough.
+  PIN=$(awk -v f="$SRC" '$2==f {print $1}' "$SCRIPT_DIR/sources.sha256")
+  if [ "${MARSA_SOURCE_DISCOVERY:-0}" != 1 ]; then
+    test -n "$PIN" && test "$GOT" = "$PIN" || { echo "$SRC is not pinned in sources.sha256 (got $GOT)" >&2; exit 1; }
+    echo "PASS: $SRC matches its reviewed pin"
+  fi
   [ "${MARSA_SOURCE_DISCOVERY:-0}" = 1 ] && exit 0
   tar -xzf "$SRC"
   command -v bison >/dev/null && bison --version | head -1
@@ -81,6 +87,9 @@ mariadb)
   make -j"$JOBS"
   make install
   rm -rf "$STAGE/mysql-test" "$STAGE/sql-bench" "$STAGE/man"
+  # GPLv2: the licence ships with the binaries; the source is the pinned archive above.
+  test -s "$STAGE/COPYING" || cp "../mariadb-$VER/COPYING" "$STAGE/COPYING"
+  printf 'MariaDB %s built by Marsa from the unmodified source\nhttps://archive.mariadb.org/mariadb-%s/source/mariadb-%s.tar.gz\nsha256 %s\n' "$VER" "$VER" "$VER" "$GOT" > "$STAGE/SOURCE.txt"
   # Smoke test: create a data folder, set a password over --bootstrap, query.
   D="$WORK/data"; P=$((23000 + RANDOM % 1000))
   "$STAGE/scripts/mariadb-install-db" --no-defaults --basedir="$STAGE" --datadir="$D" --auth-root-authentication-method=normal --skip-test-db
@@ -105,14 +114,14 @@ tar -C "$WORK" -czf "$OUT/$PKG.tar.gz" "$PKG"
 gzip -t "$OUT/$PKG.tar.gz"
 SUM=$(sha "$OUT/$PKG.tar.gz")
 echo "$SUM  $PKG.tar.gz" > "$OUT/$PKG.tar.gz.sha256"
-python3 - "$OUT" "$PKG" "$VER" "$ARCH" $COMPONENTS <<'PY'
+python3 - "$OUT" "$PKG" "$VER" "$ARCH" "$SUM" $COMPONENTS <<'PY'
 import json, sys
 from pathlib import Path
-out, pkg, ver, arch, *comps = sys.argv[1:]
+out, pkg, ver, arch, sha, *comps = sys.argv[1:]
 p = Path(out) / "candidates.json"
 data = json.loads(p.read_text()) if p.exists() else []
 for c in comps:
-    data.append({"path": f"{c}/{ver}/darwin-{arch}/{pkg}.tar.gz", "file": str(Path(out) / (pkg + ".tar.gz")),
+    data.append({"path": f"{c}/{ver}/darwin-{arch}/{pkg}.tar.gz", "file": str(Path(out) / (pkg + ".tar.gz")), "sha256": sha,
                  "meta": {"component": c, "version": ver, "os": "darwin", "arch": arch, "format": "tar.gz", "strip": True,
                           "upstreamCheck": "built by Marsa from verified source; smoke-tested"}})
 p.write_text(json.dumps(data, indent=2) + "\n")

@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Builds services that have no upstream macOS archive, for Marsa's signed downloads:
+#   valkey   -> valkey-<ver>-darwin-<arch>.tar.gz  (serves the Redis and Valkey services)
+#   mariadb  -> mariadb-<ver>-darwin-<arch>.tar.gz
+# Each package is smoke-tested, must link only to system libraries, and comes with
+# candidates.json for "marsa-dist add". Nothing is signed or published here.
+# Usage: build.sh <valkey|mariadb> <version> <out dir>
+# Sources are verified: Valkey against sources.sha256 (reviewed pin), MariaDB against
+# the sha256sums.txt published by archive.mariadb.org. With MARSA_SOURCE_DISCOVERY=1
+# the script only downloads and prints the hash to review and pin.
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+COMP="$1"; VER="$2"; OUT="$(mkdir -p "$3" && cd "$3" && pwd)"
+test "$(uname -s)" = Darwin || { echo "macOS only" >&2; exit 2; }
+case "$(uname -m)" in x86_64) ARCH=amd64 ;; arm64) ARCH=arm64 ;; *) echo "unsupported arch" >&2; exit 2 ;; esac
+JOBS=$(sysctl -n hw.ncpu)
+WORK="${RUNNER_TEMP:-/tmp}/marsa-svc-$COMP-$VER"
+rm -rf "$WORK"; mkdir -p "$WORK"; cd "$WORK"
+PKG="$COMP-$VER-darwin-$ARCH"
+STAGE="$WORK/$PKG"
+
+fetch() { curl -fsSL --retry 3 -o "$2" "$1"; }
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+
+case "$COMP" in
+valkey)
+  SRC="valkey-$VER.tar.gz"
+  fetch "https://github.com/valkey-io/valkey/archive/refs/tags/$VER.tar.gz" "$SRC"
+  GOT=$(sha "$SRC")
+  if [ "${MARSA_SOURCE_DISCOVERY:-0}" = 1 ]; then
+    echo "REVIEW AND PIN in tufrepo/services-build/sources.sha256:"
+    echo "$GOT  $SRC"
+    exit 0
+  fi
+  WANT=$(awk -v f="$SRC" '$2==f {print $1}' "$SCRIPT_DIR/sources.sha256")
+  test -n "$WANT" || { echo "no reviewed pin for $SRC (run with MARSA_SOURCE_DISCOVERY=1)" >&2; exit 1; }
+  test "$GOT" = "$WANT" || { echo "sha256 mismatch for $SRC" >&2; exit 1; }
+  echo "PASS: $SRC matches the reviewed pin"
+  tar -xzf "$SRC"
+  cd "valkey-$VER"
+  # Local development: no TLS (it would tie the binary to Homebrew's OpenSSL).
+  make -j"$JOBS" BUILD_TLS=no MALLOC=libc
+  mkdir -p "$STAGE/bin"
+  cp src/valkey-server src/valkey-cli "$STAGE/bin/"
+  ln -sf valkey-server "$STAGE/bin/redis-server"
+  ln -sf valkey-cli "$STAGE/bin/redis-cli"
+  cp COPYING "$STAGE/" 2>/dev/null || cp LICENSE* "$STAGE/" 2>/dev/null || true
+  # Smoke test
+  P=$((20000 + RANDOM % 1000))
+  "$STAGE/bin/valkey-server" --port "$P" --bind 127.0.0.1 --daemonize no --save "" &
+  PID=$!
+  for _ in $(seq 1 50); do "$STAGE/bin/valkey-cli" -p "$P" ping 2>/dev/null | grep -q PONG && break; sleep 0.2; done
+  "$STAGE/bin/valkey-cli" -p "$P" set marsa ok >/dev/null
+  test "$("$STAGE/bin/valkey-cli" -p "$P" get marsa)" = ok
+  kill "$PID"; wait "$PID" 2>/dev/null || true
+  COMPONENTS="redis valkey"
+  ;;
+mariadb)
+  SRC="mariadb-$VER.tar.gz"
+  BASE="https://archive.mariadb.org/mariadb-$VER/source"
+  fetch "$BASE/$SRC" "$SRC"
+  fetch "$BASE/sha256sums.txt" sums.txt
+  WANT=$(awk -v f="$SRC" '{n=$2; sub(/^\*/,"",n)} n==f {print $1}' sums.txt)
+  GOT=$(sha "$SRC")
+  test -n "$WANT" && test "$GOT" = "$WANT" || { echo "sha256 mismatch for $SRC (archive.mariadb.org: $WANT)" >&2; exit 1; }
+  echo "PASS: $SRC matches sha256sums.txt from archive.mariadb.org"
+  [ "${MARSA_SOURCE_DISCOVERY:-0}" = 1 ] && exit 0
+  tar -xzf "$SRC"
+  command -v bison >/dev/null && bison --version | head -1
+  BISON=$(brew --prefix bison 2>/dev/null)/bin/bison   # build machine only
+  mkdir build && cd build
+  cmake "../mariadb-$VER" -G "Unix Makefiles" \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX="$STAGE" -DINSTALL_LAYOUT=STANDALONE \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DBISON_EXECUTABLE="$BISON" \
+    -DWITH_SSL=bundled -DWITH_PCRE=bundled -DWITH_ZLIB=bundled -DWITH_LIBFMT=bundled \
+    -DWITH_UNIT_TESTS=OFF -DCONC_WITH_UNIT_TESTS=OFF -DWITH_EMBEDDED_SERVER=OFF -DWITH_MARIABACKUP=OFF \
+    -DPLUGIN_ROCKSDB=NO -DPLUGIN_MROONGA=NO -DPLUGIN_SPIDER=NO -DPLUGIN_CONNECT=NO -DPLUGIN_COLUMNSTORE=NO \
+    -DPLUGIN_S3=NO -DPLUGIN_OQGRAPH=NO -DPLUGIN_AUTH_GSSAPI=NO -DPLUGIN_AUTH_GSSAPI_CLIENT=OFF \
+    -DPLUGIN_PROVIDER_LZ4=NO -DPLUGIN_PROVIDER_LZO=NO -DPLUGIN_PROVIDER_SNAPPY=NO -DPLUGIN_PROVIDER_BZIP2=NO -DPLUGIN_PROVIDER_LZMA=NO \
+    -DWITH_SAFEMALLOC=OFF -DMYSQL_MAINTAINER_MODE=OFF
+  make -j"$JOBS"
+  make install
+  rm -rf "$STAGE/mysql-test" "$STAGE/sql-bench" "$STAGE/man"
+  # Smoke test: create a data folder, set a password over --bootstrap, query.
+  D="$WORK/data"; P=$((23000 + RANDOM % 1000))
+  "$STAGE/scripts/mariadb-install-db" --no-defaults --basedir="$STAGE" --datadir="$D" --auth-root-authentication-method=normal --skip-test-db
+  printf "FLUSH PRIVILEGES;\nALTER USER 'root'@'localhost' IDENTIFIED BY 'smoke';\n" |
+    "$STAGE/bin/mariadbd" --no-defaults --basedir="$STAGE" --datadir="$D" --bootstrap
+  "$STAGE/bin/mariadbd" --no-defaults --basedir="$STAGE" --datadir="$D" --port="$P" --bind-address=127.0.0.1 --socket="$WORK/m.sock" &
+  PID=$!
+  for _ in $(seq 1 100); do "$STAGE/bin/mariadb" -h127.0.0.1 -P"$P" -uroot -psmoke -e "select 1" >/dev/null 2>&1 && break; sleep 0.3; done
+  test "$("$STAGE/bin/mariadb" -h127.0.0.1 -P"$P" -uroot -psmoke -N -e "select version()")" != ""
+  kill "$PID"; wait "$PID" 2>/dev/null || true
+  COMPONENTS="mariadb"
+  ;;
+*) echo "unknown component $COMP" >&2; exit 2 ;;
+esac
+
+# Only system libraries (no Homebrew paths).
+BAD=$(find "$STAGE" -type f -perm -u+x -exec sh -c 'file "$1" | grep -q Mach-O && otool -L "$1" | tail -n +2' _ {} \; | grep -Ev '^\s*(/usr/lib/|/System/|@rpath|@loader_path|@executable_path)' || true)
+if [ -n "$BAD" ]; then echo "non-system libraries:"; echo "$BAD"; exit 1; fi
+echo "PASS: only system libraries"
+
+tar -C "$WORK" -czf "$OUT/$PKG.tar.gz" "$PKG"
+gzip -t "$OUT/$PKG.tar.gz"
+SUM=$(sha "$OUT/$PKG.tar.gz")
+echo "$SUM  $PKG.tar.gz" > "$OUT/$PKG.tar.gz.sha256"
+python3 - "$OUT" "$PKG" "$VER" "$ARCH" $COMPONENTS <<'PY'
+import json, sys
+from pathlib import Path
+out, pkg, ver, arch, *comps = sys.argv[1:]
+p = Path(out) / "candidates.json"
+data = json.loads(p.read_text()) if p.exists() else []
+for c in comps:
+    data.append({"path": f"{c}/{ver}/darwin-{arch}/{pkg}.tar.gz", "file": str(Path(out) / (pkg + ".tar.gz")),
+                 "meta": {"component": c, "version": ver, "os": "darwin", "arch": arch, "format": "tar.gz", "strip": True,
+                          "upstreamCheck": "built by Marsa from verified source; smoke-tested"}})
+p.write_text(json.dumps(data, indent=2) + "\n")
+PY
+echo "OK: $OUT/$PKG.tar.gz"

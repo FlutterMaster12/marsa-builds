@@ -1,0 +1,57 @@
+# Marsa's own macOS builds of services that have no upstream macOS archive:
+# Valkey (used by the Redis and Valkey services) and MariaDB. Each job builds one
+# service on one Mac, smoke-tests it and uploads the archive with candidates.json
+# for "marsa-dist add". Nothing is signed or published here (docs/p0c-signed-downloads.md).
+name: services-build
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "discover (download and print source hashes only) or build"
+        type: choice
+        options: [discover, build]
+        default: discover
+      services:
+        description: 'Services and versions (JSON list of "name@version")'
+        default: '["valkey@9.1.1","valkey@8.1.9","mariadb@11.8.10"]'
+      platforms:
+        description: "Build platforms (JSON list)"
+        default: '["macos-latest","macos-15-intel"]'
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(inputs.services) }}
+        os: ${{ fromJSON(inputs.platforms) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tools (build machine only)
+        if: inputs.mode == 'build' && startsWith(matrix.service, 'mariadb@')
+        run: brew install cmake bison pkg-config
+      - name: Build
+        shell: bash
+        env:
+          SERVICE: ${{ matrix.service }}
+          MARSA_SOURCE_DISCOVERY: ${{ inputs.mode == 'discover' && '1' || '0' }}
+        run: bash tufrepo/services-build/build.sh "${SERVICE%@*}" "${SERVICE#*@}" "$RUNNER_TEMP/out"
+      - name: Name the artifact
+        if: inputs.mode == 'build'
+        id: n
+        shell: bash
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: echo "name=${SERVICE/@/-}-${{ matrix.os }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: inputs.mode == 'build'
+        with:
+          name: ${{ steps.n.outputs.name }}
+          path: |
+            ${{ runner.temp }}/out/*.tar.gz
+            ${{ runner.temp }}/out/*.sha256
+            ${{ runner.temp }}/out/candidates.json
+          if-no-files-found: error

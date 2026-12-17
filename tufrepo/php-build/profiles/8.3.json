@@ -1,0 +1,31 @@
+{
+  "php_line": "8.3",
+  "status": "candidate",
+  "allow_prerelease": false,
+  "extensions": {
+    "apcu": "5.1.28",
+    "event": "3.1.4",
+    "imagick": "3.8.1",
+    "imap": "8.3.37",
+    "mongodb": "2.5.10",
+    "opentelemetry": "1.5.0",
+    "protobuf": "5.34.1",
+    "redis": "6.3.0",
+    "swoole": "6.2.7",
+    "xdebug": "3.5.3",
+    "spx": "0.4.22",
+    "zip": "1.22.3"
+  },
+  "libraries": {
+    "libevent": "2.1.13-stable",
+    "openssl": "3.5.10",
+    "curl": "8.23.0",
+    "onig": "6.9.10"
+  },
+  "source_overrides": {
+    "redis": "https://pecl.php.net/get/redis-6.3.0.tgz",
+    "libevent": "https://github.com/libevent/libevent/archive/refs/tags/release-2.1.13-stable.tar.gz",
+    "xdebug": "https://github.com/xdebug/xdebug/archive/refs/tags/3.5.3.tar.gz"
+  },
+  "php_version": "8.3.37"
+}

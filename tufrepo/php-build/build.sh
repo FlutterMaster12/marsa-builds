@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+# Builds Marsa's PHP for Linux (glibc 2.17+, no other runtime dependency) or macOS
+# with StaticPHP (static-php-cli), the same tool Laravel Herd uses. Output:
+#   <out>/php-<version>-<os>-<arch>.tar.gz   php, php-fpm, ext/{xdebug,mongodb,spx}.so, BUILD.json
+#   <out>/candidates.json                    for "marsa-dist add" (TUF targets)
+# Usage: build.sh <php line, e.g. 8.4> <out dir> [work dir]
+# Needs: git, curl, Docker (Linux) or Xcode command line tools (macOS). Users need none of it.
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LINE="$1"; OUT="$(mkdir -p "$2" && cd "$2" && pwd)"; WORK="${3:-$HOME/.cache/marsa-php-build}"
+SPC_TAG=2.8.5
+# Same extensions as the static-php.dev "bulk" builds Marsa used before, plus
+# pdo_sqlite and pdo_pgsql. Shared (loadable) ones: Xdebug, MongoDB, SPX.
+EXTS="apcu,bcmath,bz2,calendar,ctype,curl,dba,dom,event,exif,fileinfo,filter,ftp,gd,gmp,iconv,imagick,imap,intl,mbstring,mbregex,mysqli,mysqlnd,opcache,openssl,opentelemetry,pcntl,pdo,pdo_mysql,pdo_pgsql,pdo_sqlite,pgsql,phar,posix,protobuf,readline,redis,session,shmop,simplexml,soap,sockets,sodium,sqlite3,swoole,sysvmsg,sysvsem,sysvshm,tokenizer,xml,xmlreader,xmlwriter,xsl,zip,zlib"
+SHARED="xdebug,mongodb,spx"
+
+case "$(uname -s)" in Linux) OS=linux ;; Darwin) OS=darwin ;; *) echo "Linux or macOS only" >&2; exit 2 ;; esac
+case "$(uname -m)" in x86_64|amd64) ARCH=amd64 ;; arm64|aarch64) ARCH=arm64 ;; *) echo "unsupported arch" >&2; exit 2 ;; esac
+
+WORK="$WORK/$OS-$ARCH/$LINE"
+mkdir -p "$WORK"; cd "$WORK"
+if [ ! -d spc ]; then git clone -q --depth 1 -b "$SPC_TAG" https://github.com/crazywhalecc/static-php-cli spc; fi
+cd spc
+SPC_COMMIT=$(git rev-parse HEAD)
+test "$SPC_COMMIT" = "4318ef8fa32a02460ec1554746674a7bc42b49fa"
+bash "$SCRIPT_DIR/apply-patch.sh" "$PWD" "$SCRIPT_DIR/patches/swoole.patch"
+bash "$SCRIPT_DIR/apply-patch.sh" "$PWD" "$SCRIPT_DIR/patches/imap-extraction.patch"
+
+if [ "$OS" = linux ] && [ "$LINE" = "8.1" ]; then
+    bash "$SCRIPT_DIR/apply-patch.sh" "$PWD" \
+        "$SCRIPT_DIR/patches/mongodb-gnu17.patch"
+fi
+
+if [ "$OS" = linux ]; then
+  SPC=bin/spc-gnu-docker            # CentOS 7 container: binaries run on glibc >= 2.17
+else
+  [ -x bin/php ] || bin/setup-runtime   # php and composer for StaticPHP itself, in spc/bin
+  export PATH="$PWD/bin:$PATH"
+  [ -d vendor ] || bin/php bin/composer install --no-dev -q
+  SPC=bin/spc
+  $SPC doctor --auto-fix            # build tools via Homebrew on the build machine only
+fi
+
+# Newest release of the line, and its SHA-256, from php.net (verified below).
+PROFILE="$SCRIPT_DIR/profiles/$LINE.json"
+test -f "$PROFILE"
+
+PINNED=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["php_version"])' "$PROFILE")
+
+REL=$(curl -fsSL "https://www.php.net/releases/?json&version=$PINNED")
+VER=$(printf '%s' "$REL" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+SRC_SHA=$(printf '%s' "$REL" | python3 -c 'import json,sys
+for s in json.load(sys.stdin)["source"]:
+    if s["filename"].endswith(".tar.xz"): print(s["sha256"])')
+
+test "$VER" = "$PINNED"
+
+# Load the version-specific source profile.
+PROFILE="$SCRIPT_DIR/profiles/$LINE.json"
+
+if [ ! -f "$PROFILE" ]; then
+    echo "ERROR: Missing source profile for PHP $LINE" >&2
+    exit 1
+fi
+
+OVERRIDE_TEXT=$(python3 - "$PROFILE" <<'PROFILE_PY'
+import json
+import sys
+
+data = json.load(open(sys.argv[1]))
+
+for name, url in data["source_overrides"].items():
+    print(f"--custom-url={name}:{url}")
+PROFILE_PY
+)
+
+OVERRIDES=()
+while IFS= read -r arg; do
+    [ -z "$arg" ] || OVERRIDES+=("$arg")
+done <<< "$OVERRIDE_TEXT"
+
+# Keep macOS 8.4 mirror sources aligned with the verified Linux build.
+if [ "$OS" = darwin ]; then
+    MIRROR=https://dl.static-php.dev/static-php-cli/deps/spc-download-mirror
+    OVERRIDES+=("--custom-url=lerc:$MIRROR/lerc/lerc-spc-mirror.tar.gz")
+    OVERRIDES+=("--custom-url=libjxl:$MIRROR/libjxl/libjxl-spc-mirror.txz")
+    OVERRIDES+=("--custom-url=liblz4:https://github.com/lz4/lz4/releases/download/v1.11.1/lz4-1.11.1.tar.gz")
+    OVERRIDES+=("--custom-url=xz:https://github.com/tukaani-project/xz/releases/download/v5.8.4/xz-5.8.4.tar.xz")
+
+fi
+
+# Avoid repeated GNU directory-listing timeouts; retain strict source verification.
+if [ "$OS" = darwin ] && [ -f "$SCRIPT_DIR/profiles/$LINE-sources.json" ]; then
+    GNU_URLS=$(python3 - "$SCRIPT_DIR/profiles/$LINE-sources.json" <<'GNU_PY'
+import json, sys
+sources = json.load(open(sys.argv[1]))
+for name in ("libiconv", "gmp", "ncurses", "gettext", "libunistring", "libidn2", "readline"):
+    if name in sources:
+        directory = "libidn" if name == "libidn2" else name
+        print("--custom-url=" + name + ":https://ftpmirror.gnu.org/gnu/" + directory + "/" + sources[name]["filename"])
+GNU_PY
+)
+    while IFS= read -r arg; do
+        [ -z "$arg" ] || OVERRIDES+=("$arg")
+    done <<< "$GNU_URLS"
+fi
+
+# Drop cached downloads that are not the reviewed file (for example an alternative
+# mirror used after a dropped connection), so they are fetched again from the source.
+if [ "$OS" = darwin ]; then REVIEWED="$SCRIPT_DIR/profiles/$LINE-darwin-$ARCH-sources.json"; else REVIEWED="$SCRIPT_DIR/profiles/$LINE-sources.json"; fi
+# The Linux build runs StaticPHP in Docker as root: give the cached files back to
+# this user so they can be checked and removed.
+if [ "$OS" = linux ] && [ -d downloads ] && [ ! -w downloads/.lock.json ] && command -v docker >/dev/null; then
+    docker run --rm -v "$PWD/downloads:/d" alpine:3 chown -R "$(id -u):$(id -g)" /d
+fi
+if [ -f "$REVIEWED" ] && [ -f downloads/.lock.json ]; then
+    python3 - "$REVIEWED" <<'PRUNE_PY'
+import hashlib, json, sys
+from pathlib import Path
+reviewed = json.load(open(sys.argv[1]))
+p = Path("downloads/.lock.json")
+lock = json.loads(p.read_text())
+for name, got in list(lock.items()):
+    want = reviewed.get(name)
+    if name in ("frankenphp", "php-src") or not want or want["type"] != "archive" or got.get("source_type") != "archive":
+        continue
+    f = Path("downloads") / got["filename"]
+    ok = got["filename"] == want["filename"] and f.is_file() and hashlib.sha256(f.read_bytes()).hexdigest() == want["sha256"]
+    if not ok:
+        print("re-download:", name)
+        f.unlink(missing_ok=True)
+        del lock[name]
+p.write_text(json.dumps(lock, indent=2) + "\n")
+PRUNE_PY
+fi
+
+# SPC_NO_ALT=1: never take an alternative mirror; a failed file stays missing and the
+# next run downloads only what is missing.
+$SPC download --with-php="$VER" \
+    --for-extensions="$EXTS,$SHARED" \
+    "${OVERRIDES[@]}" \
+    --retry="${SPC_RETRY:-3}" ${SPC_NO_ALT:+--no-alt}
+
+if [ "$OS" = darwin ]; then
+    (
+        cd downloads
+        printf '%s\n' \
+          '61ff6ee5a66e531da2bea3ae58b27f82f4d518f3a68800d6e213b4e451e8de98  lerc-spc-mirror.tar.gz' \
+          '0e4b6b447bfacb769cc2c28a393e4751c1601d3a4a4082a1aa4af9e05287a1b9  libjxl-spc-mirror.txz' |
+          shasum -a 256 -c -
+    )
+fi
+
+if true; then
+    # Restore the exact reviewed FrankenPHP archive and its StaticPHP lock metadata
+    # (every system, so all platforms build from the same reviewed source).
+    FRANKEN=php-frankenphp-caddy-v1.14.0-0-g30c6bb7.tar.gz
+    cp "$SCRIPT_DIR/vendor-sources/$FRANKEN" "downloads/$FRANKEN"
+    (cd downloads; printf '%s  %s\n' '6516f08125f0a71d07c612314af23b3a23d6a79d1af8d3696d2baae06de7c559' "$FRANKEN" | shasum -a 256 -c -)
+    python3 - "$FRANKEN" <<'FRANKEN_PY'
+import json, sys
+from pathlib import Path
+p = Path("downloads/.lock.json")
+d = json.loads(p.read_text())
+d["frankenphp"] = {"source_type": "archive", "filename": sys.argv[1], "hash": "dcdbf155555d65b3a3002691ce03fbdb807b0392", "move_path": None, "lock_as": 1}
+p.write_text(json.dumps(d, indent=2) + "\n")
+FRANKEN_PY
+    AOM_COMMIT=d91e90d7c8949f46f52ac321100f4b445837d70b
+    git -C downloads/libaom fetch --depth 1 origin "$AOM_COMMIT"
+    git -C downloads/libaom checkout --detach "$AOM_COMMIT"
+    python3 - <<'AOM_PY'
+import json
+from pathlib import Path
+p = Path("downloads/.lock.json")
+d = json.loads(p.read_text())
+assert d["libaom"]["source_type"] == "git"
+d["libaom"]["hash"] = "d91e90d7c8949f46f52ac321100f4b445837d70b"
+p.write_text(json.dumps(d, indent=2) + "\n")
+AOM_PY
+    (
+        cd downloads
+        printf '%s\n' \
+          '683fed08a844ad012196381e40badf80c0bbe4962959761416d41c9e67d77ec7  lz4-1.11.1.tar.gz' \
+          '4ce24038fd4221e0d13bc1a2de7a4db56e90b92b3bf75321f6c14be73f65de4b  xz-5.8.4.tar.xz' |
+          shasum -a 256 -c -
+    )
+fi
+
+CHECKSUMS="$SCRIPT_DIR/profiles/$LINE-overrides.sha256"
+
+if [ ! -f "$CHECKSUMS" ]; then
+    echo "ERROR: Missing source checksums" >&2
+    exit 1
+fi
+
+(
+    cd downloads
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum -c "$CHECKSUMS"
+    else
+        shasum -a 256 -c "$CHECKSUMS"
+    fi
+)
+
+TARBALL=$(python3 -c '
+import json
+d = json.load(open("downloads/.lock.json"))["php-src"]
+assert d["source_type"] == "archive"
+print("downloads/" + d["filename"])
+')
+
+if [ "$TARBALL" != "downloads/php-$VER.tar.xz" ]; then
+    echo "Unexpected PHP source: $TARBALL" >&2
+    exit 1
+fi
+
+GOT=$( (sha256sum "$TARBALL" 2>/dev/null || shasum -a 256 "$TARBALL") | cut -d' ' -f1)
+
+if [ -z "$SRC_SHA" ] || [ "$GOT" != "$SRC_SHA" ]; then
+    echo "PHP source SHA256 mismatch" >&2
+    exit 1
+fi
+
+SRC_CHECK="php-src $VER archive sha256 matches php.net"
+echo "PASS: $SRC_CHECK"
+
+# Compare every common source by content, not mirror filename. Discovery of a new
+# line has no reviewed lock yet: it only records what was downloaded (below).
+if [ "$OS" = darwin ] && [ "${MARSA_SOURCE_DISCOVERY:-0}" != 1 ]; then
+    python3 - "$SCRIPT_DIR/profiles/$LINE-sources.json" "$ARCH" <<'PIN_PY'
+import hashlib, json, subprocess, sys
+from pathlib import Path
+root = Path("downloads")
+expected = json.load(open(sys.argv[1]))
+for name in ("attr", "libacl", "liburing"):
+    del expected[name]
+tool = {"arm64": ("pkg-config-aarch64-macos", "7541c2f775e6a535acb47c8bab0a60d4c4c13eb62d09df334b21fecedd71a21e"), "amd64": ("pkg-config-x86_64-macos", "06c2f33c89c113226b86fdcd559dfc3f3747b1c5bfc0fffab91a66e803456290")}[sys.argv[2]]
+expected[tool[0]] = {"type": "archive", "sha256": tool[1]}
+lock = json.loads((root / ".lock.json").read_text())
+if set(lock) != set(expected):
+    sys.exit("Unexpected source set: " + str(set(lock) ^ set(expected)))
+for name, e in expected.items():
+    actual = lock[name]
+    if actual["source_type"] != e["type"]:
+        sys.exit("Source type mismatch: " + name)
+    if e["type"] == "archive":
+        with (root / actual["filename"]).open("rb") as f:
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+        if digest != e["sha256"]:
+            sys.exit("SHA256 mismatch: " + name)
+    else:
+        p = root / actual["dirname"]
+        if subprocess.check_output(["git", "-C", str(p), "rev-parse", "HEAD"], text=True).strip() != e["commit"]:
+            sys.exit("Commit mismatch: " + name)
+        if subprocess.check_output(["git", "-C", str(p), "status", "--porcelain", "--untracked-files=all"], text=True).strip():
+            sys.exit("Dirty source: " + name)
+print("PASS: all 66 macOS sources match pinned content")
+PIN_PY
+fi
+
+# Discovery is download-only; its output is NOT an approved source lock.
+if [ "${MARSA_SOURCE_DISCOVERY:-0}" = 1 ]; then
+    python3 - "$PWD/downloads" "$OUT/$LINE-$OS-$ARCH-candidate.json" <<'PY'
+import hashlib, json, subprocess, sys
+from pathlib import Path
+root = Path(sys.argv[1]).resolve()
+result = {}
+for name, entry in sorted(json.loads((root / ".lock.json").read_text()).items()):
+    kind = entry["source_type"]
+    if kind == "archive":
+        path = root / entry["filename"]
+        with path.open("rb") as f:
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+        result[name] = {"type": kind, "filename": entry["filename"], "sha256": digest}
+    elif kind == "git":
+        path = root / entry["dirname"]
+        commit = subprocess.check_output(["git", "-C", str(path), "rev-parse", "HEAD"], text=True).strip()
+        if subprocess.check_output(["git", "-C", str(path), "status", "--porcelain", "--untracked-files=all"], text=True).strip():
+            sys.exit("Dirty source: " + name)
+        result[name] = {"type": kind, "dirname": entry["dirname"], "commit": commit}
+    else:
+        sys.exit("Unsupported source: " + name)
+Path(sys.argv[2]).write_text(json.dumps(result, indent=2) + "\n")
+PY
+    cp downloads/.lock.json "$OUT/download-lock.json"
+    echo "UNREVIEWED SOURCE CANDIDATE ONLY; no build or package"
+    exit 0
+fi
+
+# Extract sources before applying the c-client patch.
+if [ "$OS" = darwin ]; then
+    SOURCE_LOCK="$SCRIPT_DIR/profiles/$LINE-darwin-$ARCH-sources.json"
+else
+    SOURCE_LOCK="$SCRIPT_DIR/profiles/$LINE-sources.json"
+fi
+
+if [ ! -f "$SOURCE_LOCK" ]; then
+    echo "ERROR: Missing reviewed platform source lock: $SOURCE_LOCK" >&2
+    exit 1
+fi
+
+python3 "$SCRIPT_DIR/verify-sources.py"     "$PWD/downloads"     "$SOURCE_LOCK"
+
+$SPC extract php-src,imap --source-only
+
+case "$LINE" in
+  8.4|8.5|8.6)
+    $SPC extract ext-imap --source-only
+    ;;
+esac
+
+test -f source/php-src/ext/imap/config.m4
+test -f source/imap/src/osdep/unix/ssl_unix.c
+
+# Docker extraction may create root-owned source files.
+if [ "$OS" = linux ] && [ ! -w source/imap/src/osdep/unix/ssl_unix.c ]; then
+    sudo chown -R "$(id -u):$(id -g)" "$PWD/source/imap"
+fi
+
+
+bash "$SCRIPT_DIR/apply-patch.sh" \
+  "$PWD/source/imap" \
+  "$SCRIPT_DIR/patches/imap-c-client.patch"
+
+$SPC build "$EXTS" --build-cli --build-fpm --build-shared="$SHARED"
+
+# Package and verify the compiled PHP distribution.
+bash "$SCRIPT_DIR/package.sh" "$PWD/buildroot" "$OUT" "$EXTS"

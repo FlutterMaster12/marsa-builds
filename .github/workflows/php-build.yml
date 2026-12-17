@@ -1,0 +1,83 @@
+# Marsa's PHP builds (StaticPHP) for Linux and macOS. Each job builds one PHP line
+# for one platform, smoke-tests CLI, FPM and the loadable extensions, and uploads
+# the archive with its candidates.json for "marsa-dist add". Nothing is signed or
+# published here: targets are signed offline (docs/p0c-signed-downloads.md).
+name: php-build
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Existing PHP 8.4 build run for integration
+        default: '47186425623'
+      mode:
+        description: "Download-only discovery, verified build or integration"
+        type: choice
+        options:
+          - discover
+          - build
+        default: discover
+      lines:
+        description: "PHP lines (JSON list)"
+        default: '["8.4"]'
+      platforms:
+        description: "Build platforms (JSON list)"
+        default: '["macos-latest","macos-15-intel"]'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    if: inputs.mode != 'integration'
+    strategy:
+      fail-fast: false
+      matrix:
+        line: ${{ fromJSON(github.event.inputs.lines || '["8.6","8.5","8.4","8.3","8.2","8.1"]') }}
+        os: ${{ fromJSON(inputs.platforms) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache StaticPHP sources and tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/marsa-php-build/*/${{ matrix.line }}/spc/downloads
+          key: spc-dl-${{ matrix.os }}-${{ matrix.line }}-${{ hashFiles('tufrepo/php-build/**') }}
+      - name: Prepare PHP
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PHP_LINE: ${{ matrix.line }}
+          MARSA_SOURCE_DISCOVERY: ${{ inputs.mode == 'discover' && '1' || '0' }}
+        run: bash tufrepo/php-build/build.sh "$PHP_LINE" "$RUNNER_TEMP/out"
+      # The downloaded sources, for building Linux on a machine whose connection to
+      # GitHub drops: the local build still verifies every file against the reviewed list.
+      - name: Pack sources (Linux)
+        if: always() && runner.os == 'Linux'
+        run: tar -C "$HOME/.cache/marsa-php-build/linux-amd64/${{ matrix.line }}/spc" -czf "$RUNNER_TEMP/php-sources.tar.gz" downloads
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Linux'
+        with:
+          name: php-sources-${{ matrix.line }}-${{ matrix.os }}
+          path: ${{ runner.temp }}/php-sources.tar.gz
+          retention-days: 7
+      - name: Print compiler diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          find "$HOME/.cache/marsa-php-build" -name spc.shell.log -exec tail -n 250 {} \;
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: php-diagnostics-${{ matrix.line }}-${{ matrix.os }}
+          path: |
+            ~/.cache/marsa-php-build/*/${{ matrix.line }}/spc/log/
+            ~/.cache/marsa-php-build/*/${{ matrix.line }}/spc/source/php-src/config.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: php-${{ matrix.line }}-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/out/*.tar.gz
+            ${{ runner.temp }}/out/candidates.json
+            ${{ runner.temp }}/out/*.sha256
+            ${{ runner.temp }}/out/*-candidate.json
+            ${{ runner.temp }}/out/download-lock.json
+          if-no-files-found: error

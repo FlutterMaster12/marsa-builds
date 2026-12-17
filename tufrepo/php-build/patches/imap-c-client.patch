@@ -1,0 +1,30 @@
+diff --git a/src/osdep/unix/ssl_unix.c b/src/osdep/unix/ssl_unix.c
+index f366e61..f91a592 100644
+--- a/src/osdep/unix/ssl_unix.c
++++ b/src/osdep/unix/ssl_unix.c
+@@ -101,24 +101,7 @@ static int sslonceonly = 0;
+ void ssl_onceonlyinit (void)
+ {
+   if (!sslonceonly++) {		/* only need to call it once */
+-    int fd;
+-    char tmp[MAILTMPLEN];
+-    struct stat sbuf;
+-				/* if system doesn't have /dev/urandom */
+-    if (stat ("/dev/urandom",&sbuf)) {
+-      while ((fd = open (tmpnam (tmp),O_WRONLY|O_CREAT|O_EXCL,0600)) < 0)
+-	sleep (1);
+-      unlink (tmp);		/* don't need the file */
+-      fstat (fd,&sbuf);		/* get information about the file */
+-      close (fd);		/* flush descriptor */
+-				/* not great but it'll have to do */
+-      sprintf (tmp + strlen (tmp),"%.80s%lx%.80s%lx%lx%lx%lx%lx",
+-	       tcp_serveraddr (),(unsigned long) tcp_serverport (),
+-	       tcp_clientaddr (),(unsigned long) tcp_clientport (),
+-	       (unsigned long) sbuf.st_ino,(unsigned long) time (0),
+-	       (unsigned long) gethostid (),(unsigned long) getpid ());
+-      RAND_seed (tmp,strlen (tmp));
+-    }
++    /* Modern OpenSSL initializes its CSPRNG automatically. */
+ 				/* apply runtime linkage */
+     mail_parameters (NIL,SET_SSLDRIVER,(void *) &ssldriver);
+     mail_parameters (NIL,SET_SSLSTART,(void *) ssl_start);

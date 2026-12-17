@@ -1,0 +1,4 @@
+# Reviewed sha256 of source archives without an upstream checksum (see build.sh).
+# Add lines with: MARSA_SOURCE_DISCOVERY=1 build.sh valkey <version> <out>
+f7e927534aaeb3a5f4410375c3e6f2f0c1b9257db8bc573e68f9e2dbb11344f4  valkey-8.1.9.tar.gz
+7d7232acd1b8a49b4e05d07a00b3ca8c801ae06ab633ca6a3423bc5f385ab7ee  valkey-9.1.1.tar.gz

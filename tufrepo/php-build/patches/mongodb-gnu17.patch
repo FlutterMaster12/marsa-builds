@@ -1,0 +1,12 @@
+diff --git a/src/SPC/builder/extension/mongodb.php b/src/SPC/builder/extension/mongodb.php
+index 08861e4..9b7b5a0 100644
+--- a/src/SPC/builder/extension/mongodb.php
++++ b/src/SPC/builder/extension/mongodb.php
+@@ -27,6 +27,6 @@ class mongodb extends Extension
+ 
+     public function getExtraEnv(): array
+     {
+-        return ['CFLAGS' => '-std=c17'];
++        return ['CFLAGS' => '-std=gnu17'];
+     }
+ }

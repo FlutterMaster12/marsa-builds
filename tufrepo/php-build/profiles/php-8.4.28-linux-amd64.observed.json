@@ -1,0 +1,478 @@
+{
+    "apcu": {
+        "source_type": "archive",
+        "filename": "apcu.tgz",
+        "move_path": "php-src/ext/apcu",
+        "lock_as": 1,
+        "hash": "9057e3f8dc946ab6826ae3bd818209ece0cf313d"
+    },
+    "ext-event": {
+        "source_type": "archive",
+        "filename": "3.1.4.tar.gz",
+        "move_path": "php-src/ext/event",
+        "lock_as": 1,
+        "hash": "7a6f7139fe2d24015fced896aedd2cc3620818d2"
+    },
+    "ext-imagick": {
+        "source_type": "archive",
+        "filename": "imagick.tgz",
+        "move_path": "php-src/ext/imagick",
+        "lock_as": 1,
+        "hash": "ce5143c589aa22f795268d849fcc10e4fe4a88e6"
+    },
+    "ext-imap": {
+        "source_type": "archive",
+        "filename": "imap.tgz",
+        "move_path": "php-src/ext/imap",
+        "lock_as": 1,
+        "hash": "c308d7f8d14c88acb206936a3892bdccc8695f43"
+    },
+    "opentelemetry": {
+        "source_type": "archive",
+        "filename": "opentelemetry.tgz",
+        "move_path": "php-src/ext/opentelemetry",
+        "lock_as": 1,
+        "hash": "eda05bae5806442587bf657cf7492debf0a65444"
+    },
+    "protobuf": {
+        "source_type": "archive",
+        "filename": "protobuf.tgz",
+        "move_path": "php-src/ext/protobuf",
+        "lock_as": 1,
+        "hash": "b20e9922d95e67f74f4a86ebea083e6d558b8892"
+    },
+    "igbinary": {
+        "source_type": "archive",
+        "filename": "igbinary.tgz",
+        "move_path": "php-src/ext/igbinary",
+        "lock_as": 1,
+        "hash": "6c5bc9706135744cadd139195533df6afcb61ddf"
+    },
+    "msgpack": {
+        "source_type": "archive",
+        "filename": "msgpack.tgz",
+        "move_path": "php-src/ext/msgpack",
+        "lock_as": 1,
+        "hash": "ed6ced63f80266ad2f79676d85c670381fa67b70"
+    },
+    "redis": {
+        "source_type": "archive",
+        "filename": "redis.tgz",
+        "move_path": "php-src/ext/redis",
+        "lock_as": 1,
+        "hash": "e5fca4aba170954fc116289c482195af5d09b674"
+    },
+    "swoole": {
+        "source_type": "archive",
+        "filename": "swoole-swoole-src-v6.2.7-0-g6ce2d1e.tar.gz",
+        "move_path": "php-src/ext/swoole",
+        "lock_as": 1,
+        "hash": "155158a1eec671fbc8e7f3516ca1f565224b0229"
+    },
+    "ext-zip": {
+        "source_type": "archive",
+        "filename": "ext-zip.tgz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "4460a7cc9d5d641d84a73e0a7cf8414f9fdad35b"
+    },
+    "xdebug": {
+        "source_type": "archive",
+        "filename": "3.5.3.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "badc6dfe3513231e890e4f54f52f59ceddfdf7f0"
+    },
+    "mongodb": {
+        "source_type": "archive",
+        "filename": "mongodb-2.5.10.tgz",
+        "move_path": "php-src/ext/mongodb",
+        "lock_as": 1,
+        "hash": "bd280ab6baed00676d77fcc0dec40fb60c470253"
+    },
+    "spx": {
+        "source_type": "archive",
+        "filename": "noisebynorthwest_php-spx-v0.4.22.zip",
+        "move_path": "php-src/ext/spx",
+        "lock_as": 1,
+        "hash": "e67d0a4599ace65edb32ef063df6fd031a42ae9b"
+    },
+    "micro": {
+        "source_type": "git",
+        "dirname": "micro",
+        "move_path": "php-src/sapi/micro",
+        "lock_as": 1,
+        "hash": "fb6d497b6f4cf138ee3851a30c905d64b7b19aed"
+    },
+    "frankenphp": {
+        "source_type": "archive",
+        "filename": "php-frankenphp-caddy-v1.14.0-0-g30c6bb7.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "dcdbf155555d65b3a3002691ce03fbdb807b0392"
+    },
+    "attr": {
+        "source_type": "archive",
+        "filename": "attr-2.5.2.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "3240f840239bdac86eb4a35856c86e06ca76e6ef"
+    },
+    "libacl": {
+        "source_type": "archive",
+        "filename": "acl-2.3.2.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "5de165db26d8f03cebf26fd70cff294e0af925df"
+    },
+    "brotli": {
+        "source_type": "archive",
+        "filename": "brotli-spc-mirror.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "59725b2fe394af2e8b5d654ef1d432d9714f6689"
+    },
+    "watcher": {
+        "source_type": "archive",
+        "filename": "watcher-spc-mirror.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "89ba560e26de9b107de9aede4ab60592ec46618d"
+    },
+    "php-src": {
+        "source_type": "archive",
+        "filename": "php-8.4.28.tar.xz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "262effba1a53b6322537ec28cbfc7c4577bfd191"
+    },
+    "bzip2": {
+        "source_type": "archive",
+        "filename": "bzip2-1.0.8.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "bf7badf7e248e0ecf465d33c2f5aeec774209227"
+    },
+    "zlib": {
+        "source_type": "archive",
+        "filename": "zlib-1.4.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "6bb95b58fb638ec49d921557bf66183baa4c6522"
+    },
+    "openssl": {
+        "source_type": "archive",
+        "filename": "openssl-3.5.10.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "ac76a8328b88684130bd89ade4ae30e2627fe0ab"
+    },
+    "libssh2": {
+        "source_type": "archive",
+        "filename": "libssh2-1.11.1.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "61c721696f08bf91d23dd59b766bac65e9a78b04"
+    },
+    "libiconv": {
+        "source_type": "archive",
+        "filename": "libiconv-1.19.1.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "3f350c71067c4854cf03fac81ccd749b0be988b0"
+    },
+    "xz": {
+        "source_type": "archive",
+        "filename": "xz-5.8.4.tar.xz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "b1345221051ef5ac65297926418b56d2b941fe64"
+    },
+    "libxml2": {
+        "source_type": "archive",
+        "filename": "GNOME-libxml2-v2.15.4-0-g9649899.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "2bdd4831130636714412b93b78fecb30f0e00f6f"
+    },
+    "nghttp3": {
+        "source_type": "archive",
+        "filename": "nghttp3-1.19.0.tar.xz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "59228e2266dcf810af1fcd6e8b6f94d1c96f1550"
+    },
+    "ngtcp2": {
+        "source_type": "archive",
+        "filename": "ngtcp2-1.26.0.tar.xz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "c693ea5c55e2f0c255753f2984e2819a2210f875"
+    },
+    "nghttp2": {
+        "source_type": "archive",
+        "filename": "nghttp2-1.71.0.tar.xz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "c910b9c2e04403a7b3020cb05e442b0773f0d136"
+    },
+    "zstd": {
+        "source_type": "archive",
+        "filename": "zstd-1.6.0.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "b59b19019cc292b98850732e72538d8a0cc580f0"
+    },
+    "libcares": {
+        "source_type": "archive",
+        "filename": "c-ares-1.34.9.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "0c75a56e0bf179fe796fcdec5bedd24decabc2a5"
+    },
+    "gmp": {
+        "source_type": "archive",
+        "filename": "gmp-6.3.0.tar.xz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "b4043dd2964ab1a858109da85c44de224384f352"
+    },
+    "libsodium": {
+        "source_type": "archive",
+        "filename": "libsodium-1.0.22.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "5f86585ea0d184d2d0bc14b6a5d63e142560b0d2"
+    },
+    "ldap": {
+        "source_type": "archive",
+        "filename": "openldap-2.7.2.tgz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "5fad4b407cb2872c2b89f7218f073c17062176b1"
+    },
+    "ncurses": {
+        "source_type": "archive",
+        "filename": "ncurses-6.6.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "99bf17b2b750958ce368fd69dbf8ca9113040472"
+    },
+    "gettext": {
+        "source_type": "archive",
+        "filename": "gettext-1.0.tar.xz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "19a8dc3889d465325aa5e7a3106f0a34056249b0"
+    },
+    "libunistring": {
+        "source_type": "archive",
+        "filename": "libunistring-1.5.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "a1b0a7a08c2c599fef0a54ecddf83e17a974cb2e"
+    },
+    "libidn2": {
+        "source_type": "archive",
+        "filename": "libidn2-2.3.8.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "06fe2744b016dfc4a58acc3699644e290eb3d37a"
+    },
+    "libedit": {
+        "source_type": "archive",
+        "filename": "libedit-20260512-3.1.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "b2ccdbec187a5ad4338ff6f75f8a190fdabe2c5f"
+    },
+    "krb5": {
+        "source_type": "archive",
+        "filename": "krb5-1.22.2.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "8aba5b980607e2ccecb24d23a6959ec964adcb53"
+    },
+    "curl": {
+        "source_type": "archive",
+        "filename": "curl-8.23.0.tar.xz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "4c9464a88f1a37c547f826b1767c6643de32a031"
+    },
+    "qdbm": {
+        "source_type": "git",
+        "dirname": "qdbm",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "a56775d9730fbc793d012092270367eb2284da07"
+    },
+    "libevent": {
+        "source_type": "archive",
+        "filename": "libevent-2.2.2-alpha.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "6986ce62387e89246205b248284fed7ca550ecc7"
+    },
+    "libpng": {
+        "source_type": "archive",
+        "filename": "pnggroup-libpng-v1.6.59-0-gcd952f4.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "b9717eb8e4743719ed2d8e5360345da91f1273a8"
+    },
+    "libaom": {
+        "source_type": "git",
+        "dirname": "libaom",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "d91e90d7c8949f46f52ac321100f4b445837d70b"
+    },
+    "libwebp": {
+        "source_type": "archive",
+        "filename": "webmproject-libwebp-v1.6.0-0-g4fa2191.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "d095c922bb7a99acc2b0a7da9607e654d9b55a70"
+    },
+    "libjpeg": {
+        "source_type": "archive",
+        "filename": "libjpeg-turbo-libjpeg-turbo-3.2.1-0-g7b49937.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "0de9bda1fb7229d5c01d423527538b0b710ab0ad"
+    },
+    "libavif": {
+        "source_type": "archive",
+        "filename": "AOMediaCodec-libavif-v1.4.2-0-gc5240fc.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "8a376a6a66b58c8b95085a3ee70af4794d517d4e"
+    },
+    "freetype": {
+        "source_type": "archive",
+        "filename": "freetype-freetype-VER-2-15-0-0-g37515cf.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "283cc555b95af726fe4f9730fd03227a469f8626"
+    },
+    "libjxl": {
+        "source_type": "archive",
+        "filename": "libjxl-spc-mirror.txz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "2ac7f23a0ed485260ecd3a58b591b34fb34472ce"
+    },
+    "lerc": {
+        "source_type": "archive",
+        "filename": "lerc-spc-mirror.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "3df64f0f2e4f79c3706adab791ad52f8adc9383b"
+    },
+    "jbig": {
+        "source_type": "archive",
+        "filename": "jbigkit-2.1.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "4864646df004e8331d19f2fa103ed731fdb6c099"
+    },
+    "libtiff": {
+        "source_type": "archive",
+        "filename": "tiff-4.7.2.tar.xz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "a8b769a7dcd9f76117bd268fa2b7fbdcd817f5ff"
+    },
+    "libde265": {
+        "source_type": "archive",
+        "filename": "libde265-spc-mirror.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "ee1d23c070353be5cae736139f116a3f8ba52821"
+    },
+    "libheif": {
+        "source_type": "archive",
+        "filename": "libheif-1.23.7.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "c805e63a694657e3e62028ac93bf2fff755757ae"
+    },
+    "libzip": {
+        "source_type": "archive",
+        "filename": "libzip-spc-mirror.tar.xz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "39d312fcb5ef01dc676dafd5115da01dd0eb05f7"
+    },
+    "imagemagick": {
+        "source_type": "archive",
+        "filename": "ImageMagick-ImageMagick-7.1.2-36-0-gdcec873.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "c341f0d58855e4c495d7b9f13d349eb205596767"
+    },
+    "imap": {
+        "source_type": "git",
+        "dirname": "imap",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "e913acb81af8de1566d3359d6daa378cddc665b2"
+    },
+    "icu": {
+        "source_type": "archive",
+        "filename": "icu4c-77_1-src.tgz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "3039d3833f6359bc5f01da8f8640da5a8fcfbd3e"
+    },
+    "libxslt": {
+        "source_type": "archive",
+        "filename": "libxslt-1.1.45.tar.xz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "1963cfecbdc6fc48aeb3a9ed31e026be4cde01c1"
+    },
+    "postgresql": {
+        "source_type": "archive",
+        "filename": "postgres-postgres-REL_18_7-0-gf5c41f6.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "6f46a64b0f70252462eb157df7ac02daa60bcf28"
+    },
+    "sqlite": {
+        "source_type": "archive",
+        "filename": "sqlite-autoconf-3450200.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "ad56cfe252ea0a86c22812c79f207d265ae4533d"
+    },
+    "liblz4": {
+        "source_type": "archive",
+        "filename": "lz4-1.11.1.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "1cf282891e007783ba9190a526695308c5970ee2"
+    },
+    "unixodbc": {
+        "source_type": "archive",
+        "filename": "unixodbc-spc-mirror.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "9f4bf8d4e31438bc56bacf059dc9ba558eeed736"
+    },
+    "liburing": {
+        "source_type": "archive",
+        "filename": "axboe-liburing-liburing-2.15-0-gd41bf92.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "bb638d3d6cb92aa7e2d14ade4310aa493aba2817"
+    },
+    "onig": {
+        "source_type": "archive",
+        "filename": "onig-6.9.10.tar.gz",
+        "move_path": null,
+        "lock_as": 1,
+        "hash": "bcada943679fa8cecfe359e57d785da9430dcdbc"
+    }
+}

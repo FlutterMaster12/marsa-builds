@@ -1,0 +1,13 @@
+diff --git a/src/SPC/store/SourceManager.php b/src/SPC/store/SourceManager.php
+index 35728e2..4e91739 100644
+--- a/src/SPC/store/SourceManager.php
++++ b/src/SPC/store/SourceManager.php
+@@ -80,7 +80,7 @@ class SourceManager
+ 
+             // ext imap was included in php < 8.4 which we should not extract,
+             // but since it's not simple to compare php version, for now we just skip it
+-            if ($source === 'ext-imap') {
++            if ($source === 'ext-imap' && file_exists($check . '/config.m4')) {
+                 logger()->debug("Source [ext-imap] already extracted in {$check}, skip !");
+                 continue;
+             }

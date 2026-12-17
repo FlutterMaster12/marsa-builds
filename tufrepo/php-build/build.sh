@@ -90,8 +90,8 @@ if [ "$OS" = darwin ]; then
 fi
 
 # Avoid repeated GNU directory-listing timeouts; retain strict source verification.
-if [ "$OS" = darwin ] && [ -f "$SCRIPT_DIR/profiles/$LINE-sources.json" ]; then
-    GNU_URLS=$(python3 - "$SCRIPT_DIR/profiles/$LINE-sources.json" <<'GNU_PY'
+if [ "$OS" = darwin ] && [ -f "$SCRIPT_DIR/profiles/$LINE-darwin-$ARCH-sources.json" ]; then
+    GNU_URLS=$(python3 - "$SCRIPT_DIR/profiles/$LINE-darwin-$ARCH-sources.json" <<'GNU_PY'
 import json, sys
 sources = json.load(open(sys.argv[1]))
 for name in ("libiconv", "gmp", "ncurses", "gettext", "libunistring", "libidn2", "readline"):
@@ -105,9 +105,21 @@ GNU_PY
     done <<< "$GNU_URLS"
 fi
 
+# The reviewed source lock of THIS platform. Every source is verified against it
+# (verify-sources.py): set, type, filename, SHA-256, Git commit and clean tree.
+if [ "$OS" = darwin ]; then
+    SOURCE_LOCK="$SCRIPT_DIR/profiles/$LINE-darwin-$ARCH-sources.json"
+else
+    SOURCE_LOCK="$SCRIPT_DIR/profiles/$LINE-sources.json"
+fi
+if [ ! -f "$SOURCE_LOCK" ] && [ "${MARSA_SOURCE_DISCOVERY:-0}" != 1 ]; then
+    echo "ERROR: Missing reviewed platform source lock: $SOURCE_LOCK" >&2
+    exit 1
+fi
+
 # Drop cached downloads that are not the reviewed file (for example an alternative
 # mirror used after a dropped connection), so they are fetched again from the source.
-if [ "$OS" = darwin ]; then REVIEWED="$SCRIPT_DIR/profiles/$LINE-darwin-$ARCH-sources.json"; else REVIEWED="$SCRIPT_DIR/profiles/$LINE-sources.json"; fi
+REVIEWED="$SOURCE_LOCK"
 # The Linux build runs StaticPHP in Docker as root: give the cached files back to
 # this user so they can be checked and removed.
 if [ "$OS" = linux ] && [ -d downloads ] && [ ! -w downloads/.lock.json ] && command -v docker >/dev/null; then
@@ -151,12 +163,17 @@ if [ "$OS" = darwin ]; then
     )
 fi
 
-if true; then
-    # Restore the exact reviewed FrankenPHP archive and its StaticPHP lock metadata
-    # (every system, so all platforms build from the same reviewed source).
-    FRANKEN=php-frankenphp-caddy-v1.14.0-0-g30c6bb7.tar.gz
+# FrankenPHP: restore the vendored reviewed archive when this platform's lock pins it.
+FRANKEN=php-frankenphp-caddy-v1.14.0-0-g30c6bb7.tar.gz
+FRANKEN_SHA=6516f08125f0a71d07c612314af23b3a23d6a79d1af8d3696d2baae06de7c559
+if [ -f "$SOURCE_LOCK" ] && python3 - "$SOURCE_LOCK" "$FRANKEN" "$FRANKEN_SHA" <<'NEED_PY'
+import json, sys
+e = json.load(open(sys.argv[1])).get("frankenphp") or {}
+sys.exit(0 if e.get("filename") == sys.argv[2] and e.get("sha256") == sys.argv[3] else 1)
+NEED_PY
+then
     cp "$SCRIPT_DIR/vendor-sources/$FRANKEN" "downloads/$FRANKEN"
-    (cd downloads; printf '%s  %s\n' '6516f08125f0a71d07c612314af23b3a23d6a79d1af8d3696d2baae06de7c559' "$FRANKEN" | shasum -a 256 -c -)
+    (cd downloads; printf '%s  %s\n' "$FRANKEN_SHA" "$FRANKEN" | shasum -a 256 -c -)
     python3 - "$FRANKEN" <<'FRANKEN_PY'
 import json, sys
 from pathlib import Path
@@ -165,18 +182,35 @@ d = json.loads(p.read_text())
 d["frankenphp"] = {"source_type": "archive", "filename": sys.argv[1], "hash": "dcdbf155555d65b3a3002691ce03fbdb807b0392", "move_path": None, "lock_as": 1}
 p.write_text(json.dumps(d, indent=2) + "\n")
 FRANKEN_PY
-    AOM_COMMIT=d91e90d7c8949f46f52ac321100f4b445837d70b
-    git -C downloads/libaom fetch --depth 1 origin "$AOM_COMMIT"
-    git -C downloads/libaom checkout --detach "$AOM_COMMIT"
-    python3 - <<'AOM_PY'
-import json
+fi
+
+# libaom is a Git source: check out the commit this platform's reviewed lock pins
+# (no hardcoded commit; verify-sources.py checks it again with a clean tree).
+if [ -f "$SOURCE_LOCK" ]; then
+    AOM_COMMIT=$(python3 - "$SOURCE_LOCK" <<'AOM_LOCK_PY'
+import json, re, sys
+e = json.load(open(sys.argv[1])).get("libaom") or {}
+c = e.get("commit", "")
+print(c if e.get("type") == "git" and re.fullmatch(r"[0-9a-f]{40}", c) else "")
+AOM_LOCK_PY
+)
+    if [ -n "$AOM_COMMIT" ] && [ -d downloads/libaom ]; then
+        git -C downloads/libaom fetch --depth 1 origin "$AOM_COMMIT"
+        git -C downloads/libaom checkout --detach "$AOM_COMMIT"
+        python3 - "$AOM_COMMIT" <<'AOM_PY'
+import json, sys
 from pathlib import Path
 p = Path("downloads/.lock.json")
 d = json.loads(p.read_text())
 assert d["libaom"]["source_type"] == "git"
-d["libaom"]["hash"] = "d91e90d7c8949f46f52ac321100f4b445837d70b"
+d["libaom"]["hash"] = sys.argv[1]
 p.write_text(json.dumps(d, indent=2) + "\n")
 AOM_PY
+    fi
+fi
+
+if [ "$OS" = darwin ]; then
+    # macOS download overrides (lz4, xz): the same files as the macOS lock pins.
     (
         cd downloads
         printf '%s\n' \
@@ -224,40 +258,6 @@ fi
 SRC_CHECK="php-src $VER archive sha256 matches php.net"
 echo "PASS: $SRC_CHECK"
 
-# Compare every common source by content, not mirror filename. Discovery of a new
-# line has no reviewed lock yet: it only records what was downloaded (below).
-if [ "$OS" = darwin ] && [ "${MARSA_SOURCE_DISCOVERY:-0}" != 1 ]; then
-    python3 - "$SCRIPT_DIR/profiles/$LINE-sources.json" "$ARCH" <<'PIN_PY'
-import hashlib, json, subprocess, sys
-from pathlib import Path
-root = Path("downloads")
-expected = json.load(open(sys.argv[1]))
-for name in ("attr", "libacl", "liburing"):
-    del expected[name]
-tool = {"arm64": ("pkg-config-aarch64-macos", "7541c2f775e6a535acb47c8bab0a60d4c4c13eb62d09df334b21fecedd71a21e"), "amd64": ("pkg-config-x86_64-macos", "06c2f33c89c113226b86fdcd559dfc3f3747b1c5bfc0fffab91a66e803456290")}[sys.argv[2]]
-expected[tool[0]] = {"type": "archive", "sha256": tool[1]}
-lock = json.loads((root / ".lock.json").read_text())
-if set(lock) != set(expected):
-    sys.exit("Unexpected source set: " + str(set(lock) ^ set(expected)))
-for name, e in expected.items():
-    actual = lock[name]
-    if actual["source_type"] != e["type"]:
-        sys.exit("Source type mismatch: " + name)
-    if e["type"] == "archive":
-        with (root / actual["filename"]).open("rb") as f:
-            digest = hashlib.file_digest(f, "sha256").hexdigest()
-        if digest != e["sha256"]:
-            sys.exit("SHA256 mismatch: " + name)
-    else:
-        p = root / actual["dirname"]
-        if subprocess.check_output(["git", "-C", str(p), "rev-parse", "HEAD"], text=True).strip() != e["commit"]:
-            sys.exit("Commit mismatch: " + name)
-        if subprocess.check_output(["git", "-C", str(p), "status", "--porcelain", "--untracked-files=all"], text=True).strip():
-            sys.exit("Dirty source: " + name)
-print("PASS: all 66 macOS sources match pinned content")
-PIN_PY
-fi
-
 # Discovery is download-only; its output is NOT an approved source lock.
 if [ "${MARSA_SOURCE_DISCOVERY:-0}" = 1 ]; then
     python3 - "$PWD/downloads" "$OUT/$LINE-$OS-$ARCH-candidate.json" <<'PY'
@@ -287,19 +287,9 @@ PY
     exit 0
 fi
 
+python3 "$SCRIPT_DIR/verify-sources.py" "$PWD/downloads" "$SOURCE_LOCK"
+
 # Extract sources before applying the c-client patch.
-if [ "$OS" = darwin ]; then
-    SOURCE_LOCK="$SCRIPT_DIR/profiles/$LINE-darwin-$ARCH-sources.json"
-else
-    SOURCE_LOCK="$SCRIPT_DIR/profiles/$LINE-sources.json"
-fi
-
-if [ ! -f "$SOURCE_LOCK" ]; then
-    echo "ERROR: Missing reviewed platform source lock: $SOURCE_LOCK" >&2
-    exit 1
-fi
-
-python3 "$SCRIPT_DIR/verify-sources.py"     "$PWD/downloads"     "$SOURCE_LOCK"
 
 $SPC extract php-src,imap --source-only
 

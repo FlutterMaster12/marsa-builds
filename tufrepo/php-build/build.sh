@@ -26,6 +26,20 @@ test "$SPC_COMMIT" = "4318ef8fa32a02460ec1554746674a7bc42b49fa"
 bash "$SCRIPT_DIR/apply-patch.sh" "$PWD" "$SCRIPT_DIR/patches/swoole.patch"
 bash "$SCRIPT_DIR/apply-patch.sh" "$PWD" "$SCRIPT_DIR/patches/imap-extraction.patch"
 
+# StaticPHP 2.8.5 predates PHP 8.6. It always applies phpmicro patches to
+# php-src (even though Marsa builds no micro SAPI) and picks the 8.0 variants
+# for an unknown version, which fail. For 8.6: keep only the huge-page patch on
+# Linux, none on macOS; and PHP 8.6 configure wants --enable-pic, not --with-pic.
+if [ "$LINE" = "8.6" ]; then
+    sed -i.bak -e 's/^SPC_MICRO_PATCHES=cli_checks,disable_huge_page$/SPC_MICRO_PATCHES=disable_huge_page_84/' \
+        -e 's/^SPC_MICRO_PATCHES=cli_checks,macos_iconv$/SPC_MICRO_PATCHES=/' \
+        -e '/^SPC_CMD_PREFIX_PHP_CONFIGURE=/s/ --with-pic"$/ --enable-pic"/' config/env.ini
+    rm -f config/env.ini.bak
+    grep -q '^SPC_MICRO_PATCHES=disable_huge_page_84$' config/env.ini
+    grep -q '^SPC_MICRO_PATCHES=$' config/env.ini
+    ! grep -q -- '--with-pic"$' config/env.ini
+fi
+
 if [ "$OS" = linux ] && [ "$LINE" = "8.1" ]; then
     bash "$SCRIPT_DIR/apply-patch.sh" "$PWD" \
         "$SCRIPT_DIR/patches/mongodb-gnu17.patch"

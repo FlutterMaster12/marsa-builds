@@ -3,7 +3,7 @@
   "status": "candidate",
   "allow_prerelease": false,
   "extensions": {
-    "apcu": "5.1.28",
+    "apcu": "5.1.29-dev+ebbcd3d1",
     "event": "3.1.4",
     "imagick": "3.8.1",
     "imap": "1.0.3",
@@ -25,7 +25,8 @@
   "source_overrides": {
     "redis": "https://pecl.php.net/get/redis-6.3.0.tgz",
     "libevent": "https://github.com/libevent/libevent/archive/refs/tags/release-2.1.13-stable.tar.gz",
-    "xdebug": "https://github.com/xdebug/xdebug/archive/refs/tags/3.5.3.tar.gz"
+    "xdebug": "https://github.com/xdebug/xdebug/archive/refs/tags/3.5.3.tar.gz",
+    "apcu": "https://github.com/krakjoe/apcu/archive/ebbcd3d153df21eaee3395413de515a30b48ef05.tar.gz"
   },
   "php_version": "8.6.0"
 }

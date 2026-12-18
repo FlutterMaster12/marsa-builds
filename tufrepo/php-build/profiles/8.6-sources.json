@@ -2,7 +2,7 @@
   "apcu": {
     "type": "archive",
     "filename": "apcu.tgz",
-    "sha256": "ca9c1820810a168786f8048a4c3f8c9e3fd941407ad1553259fb2e30b5f057bf"
+    "sha256": "2390f6268d9d95dcc0401d4c90154c1dc4176b5250c45917266de1a6d86ed9ce"
   },
   "attr": {
     "type": "archive",

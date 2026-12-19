@@ -25,6 +25,13 @@ import urllib.request
 PECL = re.compile(r"https://pecl\.php\.net/get/([A-Za-z0-9_]+)")
 # GitHub tarball names: <owner>-<repo>-<tag, "/" as "-">-0-g<short commit>.tar.gz
 GHTAR = re.compile(r"(.+)-0-g([0-9a-f]{7,40})\.tar\.gz")
+# Independently downloaded and SHA-256 verified against the reviewed lock.
+# watcher release/0.14.5's tag archive differs from its commit archive.
+COMMIT_ARCHIVES = {
+    ("e-dant/watcher", "e-dant-watcher-release-0.14.5-0-g06f84a1.tar.gz",
+     "7098217c78e6deb6ab92bc7b469e3d016ae82185bb2ff6cb2b7531ae4ef34e43"),
+}
+
 
 
 def plan(lock, cfg, versions, release_asset, tag_for, overridden=()):
@@ -42,10 +49,14 @@ def plan(lock, cfg, versions, release_asset, tag_for, overridden=()):
             m = GHTAR.fullmatch(fn)
             prefix = src["repo"].replace("/", "-") + "-"
             if m and m.group(1).startswith(prefix):
-                # By the tag, as StaticPHP fetched it: an annotated tag's tarball
-                # differs from its commit's (the top folder names the tag object).
-                tag = tag_for(src["repo"], m.group(1)[len(prefix):], m.group(2))
-                url = f"https://api.github.com/repos/{src['repo']}/tarball/refs/tags/{urllib.parse.quote(tag, safe='/')}"
+                # Prefer the tag archive, except when the reviewed SHA-256
+                # identifies a commit archive with different exact bytes.
+                key = (src["repo"], fn, want.get("sha256"))
+                if key in COMMIT_ARCHIVES:
+                    url = f"https://api.github.com/repos/{src['repo']}/tarball/{m.group(2)}"
+                else:
+                    tag = tag_for(src["repo"], m.group(1)[len(prefix):], m.group(2))
+                    url = f"https://api.github.com/repos/{src['repo']}/tarball/refs/tags/{urllib.parse.quote(tag, safe='/')}"
         elif kind == "ghrel":
             url = release_asset(src["repo"], fn)
         elif kind == "filelist":

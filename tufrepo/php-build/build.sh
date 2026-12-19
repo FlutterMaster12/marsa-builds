@@ -35,6 +35,15 @@ if [ "$LINE" = "8.6" ]; then
         -e 's/^SPC_MICRO_PATCHES=cli_checks,macos_iconv$/SPC_MICRO_PATCHES=/' \
         -e '/^SPC_CMD_PREFIX_PHP_CONFIGURE=/s/ --with-pic"$/ --enable-pic"/' config/env.ini
     rm -f config/env.ini.bak
+    # Swoole also contributes --with-pic independently of the configure prefix.
+    SWOOLE_BUILDER=src/SPC/builder/extension/swoole.php
+    sed -i.bak 's/ --enable-swoole-coro-time --with-pic/ --enable-swoole-coro-time --enable-pic/' "$SWOOLE_BUILDER"
+    rm -f "$SWOOLE_BUILDER.bak"
+    grep -q -- ' --enable-swoole-coro-time --enable-pic' "$SWOOLE_BUILDER"
+    if grep -q -- ' --with-pic' "$SWOOLE_BUILDER"; then
+        echo "FAIL: obsolete PHP 8.6 PIC option in Swoole builder" >&2
+        exit 1
+    fi
     grep -q '^SPC_MICRO_PATCHES=disable_huge_page_84$' config/env.ini
     grep -q '^SPC_MICRO_PATCHES=$' config/env.ini
     ! grep -q -- '--with-pic"$' config/env.ini

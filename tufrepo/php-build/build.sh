@@ -104,6 +104,8 @@ if [ "$OS" = darwin ]; then
 fi
 
 # Avoid repeated GNU directory-listing timeouts; retain strict source verification.
+# ftp.gnu.org itself, not ftpmirror.gnu.org: that redirects to a random volunteer
+# mirror, and one served a certificate for another host (curl rightly refused).
 if [ "$OS" = darwin ] && [ -f "$SCRIPT_DIR/profiles/$LINE-darwin-$ARCH-sources.json" ]; then
     GNU_URLS=$(python3 - "$SCRIPT_DIR/profiles/$LINE-darwin-$ARCH-sources.json" <<'GNU_PY'
 import json, sys
@@ -111,7 +113,7 @@ sources = json.load(open(sys.argv[1]))
 for name in ("libiconv", "gmp", "ncurses", "gettext", "libunistring", "libidn2", "readline"):
     if name in sources:
         directory = "libidn" if name == "libidn2" else name
-        print("--custom-url=" + name + ":https://ftpmirror.gnu.org/gnu/" + directory + "/" + sources[name]["filename"])
+        print("--custom-url=" + name + ":https://ftp.gnu.org/gnu/" + directory + "/" + sources[name]["filename"])
 GNU_PY
 )
     while IFS= read -r arg; do

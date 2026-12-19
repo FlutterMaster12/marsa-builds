@@ -37,12 +37,19 @@ class PinSources(unittest.TestCase):
             asked.append((repo, fn))
             return f"https://github.com/{repo}/releases/download/2.5.10/{fn}"
 
-        p = pin.plan(lock, cfg, {"imagick": "3.8.1"}, asset)
-        self.assertEqual(p["libjpeg"]["url"], "https://api.github.com/repos/libjpeg-turbo/libjpeg-turbo/tarball/7b49937")
+        tags = []
+
+        def tag_for(repo, sanitized, short):
+            tags.append((repo, sanitized, short))
+            return {"caddy-v1.14.0": "caddy/v1.14.0"}.get(sanitized, sanitized)
+
+        p = pin.plan(lock, cfg, {"imagick": "3.8.1"}, asset, tag_for)
+        self.assertEqual(p["libjpeg"]["url"], "https://api.github.com/repos/libjpeg-turbo/libjpeg-turbo/tarball/refs/tags/3.2.1")
         self.assertEqual(p["libjpeg"]["filename"], lock["libjpeg"]["filename"])
         self.assertEqual(p["libjpeg"]["license"], {"type": "file"})
-        self.assertEqual(p["frankenphp"]["url"], "https://api.github.com/repos/php/frankenphp/tarball/30c6bb7")
+        self.assertEqual(p["frankenphp"]["url"], "https://api.github.com/repos/php/frankenphp/tarball/refs/tags/caddy/v1.14.0")
         self.assertEqual(asked, [("mongodb/mongo-php-driver", "mongodb-2.5.10.tgz")])
+        self.assertIn(("libjpeg-turbo/libjpeg-turbo", "3.2.1", "7b49937"), tags)
         self.assertEqual(p["mongodb"]["path"], "php-src/ext/mongodb")
         self.assertEqual(p["libtiff"]["url"], "https://download.osgeo.org/libtiff/tiff-4.7.2.tar.xz")
         self.assertEqual(p["ext-imagick"]["url"], "https://pecl.php.net/get/imagick-3.8.1.tgz")
@@ -51,7 +58,7 @@ class PinSources(unittest.TestCase):
             self.assertNotIn(name, p)
         # The profile's own source_overrides win: not pinned, not looked up.
         asked.clear()
-        p = pin.plan(lock, cfg, {}, asset, {"mongodb"})
+        p = pin.plan(lock, cfg, {}, asset, tag_for, {"mongodb"})
         self.assertNotIn("mongodb", p)
         self.assertEqual(asked, [])
 
@@ -62,3 +69,28 @@ class PinSources(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TagNames(unittest.TestCase):
+    def test_slash_tags_and_annotated_tags(self):
+        refs = {
+            "repos/php/frankenphp/git/ref/tags/caddy/v1.14.0":
+                {"ref": "refs/tags/caddy/v1.14.0", "object": {"type": "tag", "sha": "t1"}},
+            "repos/php/frankenphp/git/tags/t1": {"object": {"type": "commit", "sha": "30c6bb7aa"}},
+            # A prefix match must not count: the API returns a list for it.
+            "repos/php/frankenphp/git/ref/tags/caddy-v1.14.0": [{"ref": "refs/tags/caddy-v1.14.0-rc1"}],
+        }
+        orig = pin.github_api
+        pin.github_api = lambda path, missing_ok=False: refs.get(path)
+        try:
+            self.assertEqual(pin.github_tag("php/frankenphp", "caddy-v1.14.0", "30c6bb7"), "caddy/v1.14.0")
+            with self.assertRaises(SystemExit):
+                pin.github_tag("php/frankenphp", "caddy-v1.14.0", "deadbee")
+        finally:
+            pin.github_api = orig
+
+
+class GnuSources(unittest.TestCase):
+    def test_no_random_gnu_mirror(self):
+        # ftpmirror.gnu.org redirects to any volunteer mirror; one had a wrong certificate.
+        self.assertNotIn("https://ftpmirror.gnu.org", (HERE / "build.sh").read_text())

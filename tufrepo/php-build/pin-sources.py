@@ -17,14 +17,17 @@ import os
 import re
 import subprocess
 import sys
+import itertools
+import urllib.error
+import urllib.parse
 import urllib.request
 
 PECL = re.compile(r"https://pecl\.php\.net/get/([A-Za-z0-9_]+)")
-# GitHub tarball names: <owner>-<repo>-<ref>-0-g<short commit>.tar.gz
-GHTAR = re.compile(r".+-0-g([0-9a-f]{7,40})\.tar\.gz")
+# GitHub tarball names: <owner>-<repo>-<tag, "/" as "-">-0-g<short commit>.tar.gz
+GHTAR = re.compile(r"(.+)-0-g([0-9a-f]{7,40})\.tar\.gz")
 
 
-def plan(lock, cfg, versions, release_asset, overridden=()):
+def plan(lock, cfg, versions, release_asset, tag_for, overridden=()):
     """Return {name: new source config} for every floating source in the lock.
     Sources the line profile already fetches by its own URL are left alone."""
     out = {}
@@ -37,8 +40,12 @@ def plan(lock, cfg, versions, release_asset, overridden=()):
         url = None
         if kind in ("ghtar", "ghtagtar"):
             m = GHTAR.fullmatch(fn)
-            if m:  # the commit, not the tag: tags may contain "/"
-                url = f"https://api.github.com/repos/{src['repo']}/tarball/{m.group(1)}"
+            prefix = src["repo"].replace("/", "-") + "-"
+            if m and m.group(1).startswith(prefix):
+                # By the tag, as StaticPHP fetched it: an annotated tag's tarball
+                # differs from its commit's (the top folder names the tag object).
+                tag = tag_for(src["repo"], m.group(1)[len(prefix):], m.group(2))
+                url = f"https://api.github.com/repos/{src['repo']}/tarball/refs/tags/{urllib.parse.quote(tag, safe='/')}"
         elif kind == "ghrel":
             url = release_asset(src["repo"], fn)
         elif kind == "filelist":
@@ -58,27 +65,60 @@ def plan(lock, cfg, versions, release_asset, overridden=()):
     return out
 
 
-def github_release_asset(repo, filename):
-    token = os.environ.get("GITHUB_TOKEN")
-    if not token:
-        try:
-            token = subprocess.check_output(["gh", "auth", "token"], text=True,
-                                            stderr=subprocess.DEVNULL).strip()
-        except (OSError, subprocess.CalledProcessError):
-            token = ""
-    for page in range(1, 6):
-        req = urllib.request.Request(
-            f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}",
-            headers={"Accept": "application/vnd.github+json",
-                     **({"Authorization": f"Bearer {token}"} if token else {})})
-        for attempt in range(4):
+_TOKEN = None
+
+
+def github_api(path, missing_ok=False):
+    global _TOKEN
+    if _TOKEN is None:
+        _TOKEN = os.environ.get("GITHUB_TOKEN", "")
+        if not _TOKEN:
             try:
-                with urllib.request.urlopen(req, timeout=60) as r:
-                    releases = json.load(r)
-                break
-            except OSError:
-                if attempt == 3:
-                    raise
+                _TOKEN = subprocess.check_output(["gh", "auth", "token"], text=True,
+                                                 stderr=subprocess.DEVNULL).strip()
+            except (OSError, subprocess.CalledProcessError):
+                pass
+    req = urllib.request.Request(
+        "https://api.github.com/" + path,
+        headers={"Accept": "application/vnd.github+json",
+                 **({"Authorization": f"Bearer {_TOKEN}"} if _TOKEN else {})})
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 404 and missing_ok:
+                return None
+            if attempt == 3 or e.code in (401, 404):
+                raise
+        except OSError:
+            if attempt == 3:
+                raise
+
+
+def github_tag(repo, sanitized, short):
+    """The tag whose tarball name is <sanitized>-0-g<short>: GitHub writes "/" in
+    a tag name as "-", so try each way back, and check the commit it points to."""
+    dashes = [i for i, c in enumerate(sanitized) if c == "-"]
+    if len(dashes) > 8:
+        dashes = dashes[:8]
+    for k in range(len(dashes) + 1):
+        for picks in itertools.combinations(dashes, k):
+            name = "".join("/" if i in picks else c for i, c in enumerate(sanitized))
+            ref = github_api(f"repos/{repo}/git/ref/tags/{urllib.parse.quote(name, safe='/')}", missing_ok=True)
+            if not isinstance(ref, dict) or ref.get("ref") != "refs/tags/" + name:
+                continue
+            obj = ref["object"]
+            while obj["type"] == "tag":
+                obj = github_api(f"repos/{repo}/git/tags/{obj['sha']}")["object"]
+            if obj["sha"].startswith(short):
+                return name
+    sys.exit(f"ERROR: {repo} has no tag {sanitized} at commit {short} (reviewed lock)")
+
+
+def github_release_asset(repo, filename):
+    for page in range(1, 6):
+        releases = github_api(f"repos/{repo}/releases?per_page=100&page={page}")
         for rel in releases:
             for a in rel.get("assets", []):
                 if a["name"] == filename:
@@ -94,7 +134,8 @@ def main():
     cfg = json.load(open(path))
     profile = json.load(open(sys.argv[3]))
     versions = {k.lower(): v for k, v in profile["extensions"].items()}
-    pins = plan(lock, cfg, versions, github_release_asset, set(profile.get("source_overrides", {})))
+    pins = plan(lock, cfg, versions, github_release_asset, github_tag,
+                set(profile.get("source_overrides", {})))
     for name, new in pins.items():
         print(f"pin {name}: {new['url']}")
     cfg.update(pins)

@@ -126,36 +126,10 @@ if [ "$OS" = darwin ]; then
 else
     SOURCE_LOCK="$SCRIPT_DIR/profiles/$LINE-sources.json"
 fi
-# StaticPHP fetches GitHub tarball sources ("ghtar") at the newest release, so a
-# new upstream release breaks the reviewed lock. Pin each one to the release the
-# lock names: same GitHub tarball, same filename, same bytes and SHA-256.
+# StaticPHP fetches many sources at "latest", so any upstream release breaks the
+# reviewed lock. Fetch each one as the exact file the lock names instead.
 if [ -f "$SOURCE_LOCK" ]; then
-    python3 - "$SOURCE_LOCK" config/source.json <<'GHTAR_PY'
-import json, re, sys
-lock = json.load(open(sys.argv[1]))
-path = sys.argv[2]
-cfg = json.load(open(path))
-changed = False
-for name, src in cfg.items():
-    want = lock.get(name)
-    if src.get("type") != "ghtar" or not want or want.get("type") != "archive":
-        continue
-    owner, repo = src["repo"].split("/")
-    m = re.fullmatch(re.escape(f"{owner}-{repo}-") + r"(.+)-0-g[0-9a-f]+\.tar\.gz", want["filename"])
-    if not m:
-        continue  # a mirror file, fetched by an explicit --custom-url instead
-    pinned = {"type": "url",
-              "url": f"https://api.github.com/repos/{src['repo']}/tarball/{m.group(1)}",
-              "filename": want["filename"]}
-    for k in ("path", "extract", "license"):
-        if k in src:
-            pinned[k] = src[k]
-    cfg[name] = pinned
-    changed = True
-    print(f"pinned {name} to {m.group(1)}")
-if changed:
-    json.dump(cfg, open(path, "w"), indent=4)
-GHTAR_PY
+    python3 "$SCRIPT_DIR/pin-sources.py" "$SOURCE_LOCK" config/source.json "$SCRIPT_DIR/profiles/$LINE.json"
 fi
 if [ ! -f "$SOURCE_LOCK" ] && [ "${MARSA_SOURCE_DISCOVERY:-0}" != 1 ]; then
     echo "ERROR: Missing reviewed platform source lock: $SOURCE_LOCK" >&2

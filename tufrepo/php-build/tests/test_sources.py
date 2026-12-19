@@ -81,6 +81,40 @@ class Profiles(unittest.TestCase):
         self.assertIn('SOURCE_LOCK="$SCRIPT_DIR/profiles/$LINE-sources.json"', BUILD)
 
 
+class PHP86Configure(unittest.TestCase):
+    """The PHP 8.6 preparation must update both sources of the PIC option."""
+
+    def check_pic_options(self, line, expected):
+        # Exercise the real version-gated preparation without downloading/building PHP.
+        block = re.search(r'^if \[ "\$LINE" = "8\.6" \]; then\n.*?^fi$', BUILD, re.M | re.S).group()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = root / "config/env.ini"
+            ext = root / "src/SPC/builder/extension/swoole.php"
+            env.parent.mkdir(parents=True)
+            ext.parent.mkdir(parents=True)
+            # Exact relevant lines from the pinned StaticPHP 2.8.5 checkout.
+            env.write_text(
+                "[linux]\nSPC_MICRO_PATCHES=cli_checks,disable_huge_page\n"
+                'SPC_CMD_PREFIX_PHP_CONFIGURE="./configure --disable-phpdbg --with-pic"\n'
+                "[macos]\nSPC_MICRO_PATCHES=cli_checks,macos_iconv\n"
+            )
+            ext.write_text("        $arg .= ' --enable-swoole-coro-time --with-pic';\n")
+            # Repeat for a cached checkout: preparation must be idempotent.
+            for _ in range(2):
+                subprocess.run(["bash", "-euo", "pipefail", "-c", 'LINE="$1";\n' + block,
+                                "prepare", line], cwd=root, check=True, capture_output=True, text=True)
+                self.assertIn(f' --{expected}-pic"', env.read_text())
+                self.assertEqual(ext.read_text(),
+                                 f"        $arg .= ' --enable-swoole-coro-time --{expected}-pic';\n")
+
+    def test_php86_uses_enable_pic_for_swoole(self):
+        self.check_pic_options("8.6", "enable")
+
+    def test_php85_retains_legacy_pic_options(self):
+        self.check_pic_options("8.5", "with")
+
+
 class VerifySources(unittest.TestCase):
     """verify-sources.py keeps every check: set, type, filename, SHA-256, commit, clean tree."""
 

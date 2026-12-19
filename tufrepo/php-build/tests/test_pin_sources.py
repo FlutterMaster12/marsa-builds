@@ -62,6 +62,23 @@ class PinSources(unittest.TestCase):
         self.assertNotIn("mongodb", p)
         self.assertEqual(asked, [])
 
+    def test_watcher_reviewed_commit_archive(self):
+        # GitHub's tag tarball is different from the exact reviewed commit tarball.
+        cfg = {"watcher": {"type": "ghtar", "repo": "e-dant/watcher", "license": {"type": "file"}}}
+        lock = {"watcher": {"type": "archive",
+                            "filename": "e-dant-watcher-release-0.14.5-0-g06f84a1.tar.gz",
+                            "sha256": "7098217c78e6deb6ab92bc7b469e3d016ae82185bb2ff6cb2b7531ae4ef34e43"}}
+        def tag_for(*args):
+            return "release/0.14.5"
+        p = pin.plan(lock, cfg, {}, None, tag_for)
+        self.assertEqual(p["watcher"]["url"], "https://api.github.com/repos/e-dant/watcher/tarball/06f84a1")
+        self.assertEqual(p["watcher"]["filename"], lock["watcher"]["filename"])
+        self.assertEqual(p["watcher"]["license"], {"type": "file"})
+        # A different reviewed archive must not inherit this exact-byte override.
+        lock["watcher"]["sha256"] = "0" * 64
+        p = pin.plan(lock, cfg, {}, None, tag_for)
+        self.assertEqual(p["watcher"]["url"], "https://api.github.com/repos/e-dant/watcher/tarball/refs/tags/release/0.14.5")
+
     def test_every_lock_parses(self):
         for f in sorted((HERE / "profiles").glob("*-sources.json")):
             json.loads(f.read_text())

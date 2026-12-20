@@ -142,3 +142,71 @@ class PHP86Diagnostic(unittest.TestCase):
                     self.assertEqual(spx["filename"], locked["spx"]["filename"])
                     self.assertEqual(spx["license"], {"type": "file", "path": "LICENSE"})
                     self.assertEqual(locked["spx"]["sha256"], "daef2c9c521884b13be13e422d23e9c418534990f3c91c62ee21146c4ed47f69")
+
+    def test_redis_session_callbacks_use_php86_string_bytes(self):
+        # The old expressions fail when PHP 8.6 session support is enabled.
+        # Exercise the actual replacement helper using representative expressions
+        # from BOTH PS_OPEN_FUNC callbacks and the PHP 8.6 argument contract.
+        import importlib.util
+        import shutil
+        cc = shutil.which("cc")
+        if not cc:
+            self.skipTest("C compiler is required for the session ABI regression")
+        spec = importlib.util.spec_from_file_location("compat", HELPER)
+        compat = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(compat)
+        fixture = br"""
+#include <ctype.h>
+#include <stddef.h>
+#include <string.h>
+typedef struct { size_t len; char val[128]; } zend_string;
+#define ZSTR_VAL(s) ((s)->val)
+#define ZSTR_LEN(s) ((s)->len)
+#define PS_OPEN_FUNC(x) int ps_open_##x(void **mod_data, zend_string *save_path, zend_string *session_name)
+#define estrdup(s) (s)
+#define estrndup(s, n) (s)
+#define PARSE_STRING 0
+typedef struct { int (*treat_data)(int, const char *, int *); } fake_sapi;
+static int check_config(int type, const char *path, int *out) {
+    *out = !strcmp(path, "seed[]=127.0.0.1:6379");
+    return 0;
+}
+static fake_sapi sapi_module = {check_config};
+PS_OPEN_FUNC(redis)
+{
+    int i, j, path_len;
+    int count = 0;
+    for (i = 0, j = 0, path_len = strlen(save_path); i < path_len; i = j + 1) {
+        while ( i< path_len && (isspace(save_path[i]) || save_path[i] == ','))
+            i++;
+        j = i;
+        while (j<path_len && !isspace(save_path[j]) && save_path[j] != ',')
+            j++;
+        if (i < j) {
+            const char *path = estrndup(save_path+i, j-i);
+            if (j-i == 3 && !strncmp(path, count == 0 ? "one" : "two", 3)) count++;
+        }
+    }
+    return count;
+}
+PS_OPEN_FUNC(rediscluster) {
+    int z_conf = 0;
+    sapi_module.treat_data(PARSE_STRING, estrdup(save_path), &z_conf);
+    return z_conf;
+}
+int main(void) {
+    zend_string regular = {9, " one, two"};
+    zend_string cluster = {sizeof("seed[]=127.0.0.1:6379") - 1, "seed[]=127.0.0.1:6379"};
+    zend_string empty = {0, ""};
+    return ps_open_redis(NULL, &regular, NULL) != 2 ||
+           ps_open_redis(NULL, &empty, NULL) != 0 ||
+           ps_open_rediscluster(NULL, &cluster, NULL) != 1;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src, exe = Path(tmp) / "session.c", Path(tmp) / "session"
+            src.write_bytes(compat.diagnostic_replacements("php-src/ext/redis/redis_session.c", fixture))
+            result = subprocess.run([cc, "-std=c99", "-Werror", str(src), "-o", str(exe)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(subprocess.run([str(exe)]).returncode, 0)

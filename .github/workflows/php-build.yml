@@ -10,12 +10,13 @@ on:
         description: Existing PHP 8.4 build run for integration
         default: '47186425623'
       mode:
-        description: "Download-only discovery, verified build or PHP 8.6 diagnostic"
+        description: "Download-only discovery, verified build or PHP 8.6 diagnostic / shared extension probe"
         type: choice
         options:
           - discover
           - build
           - diagnose
+          - probe-shared
         default: discover
       lines:
         description: "PHP lines (JSON list)"
@@ -28,7 +29,7 @@ permissions:
   actions: read
 jobs:
   build:
-    if: inputs.mode != 'integration'
+    if: inputs.mode != 'integration' && inputs.mode != 'probe-shared'
     strategy:
       fail-fast: false
       matrix:
@@ -92,3 +93,105 @@ jobs:
             ${{ runner.temp }}/out/*-candidate.json
             ${{ runner.temp }}/out/download-lock.json
           if-no-files-found: error
+  probe-shared:
+    # Diagnostic branch only; not a package or release gate.
+    if: inputs.mode == 'probe-shared' && github.ref_name == 'fix/php86-diagnostic-no-swoole'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build minimal verified PHP 8.6 for isolated extension tests
+        id: php
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v autoconf
+          command -v pkg-config
+          mkdir -p "$RUNNER_TEMP/php86-probe"
+          cd "$RUNNER_TEMP/php86-probe"
+          lock="$GITHUB_WORKSPACE/tufrepo/php-build/profiles/8.6-darwin-arm64-sources.json"
+          python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["php-src"]; assert p["filename"]=="php-8.6.0.tar.xz"; print(p["sha256"]+"  "+p["filename"])' "$lock" > php.sha256
+          curl --fail --location --silent --show-error --retry 2 --connect-timeout 15 --max-time 180 https://www.php.net/distributions/php-8.6.0.tar.xz -o php-8.6.0.tar.xz
+          shasum -a 256 -c php.sha256
+          tar -xf php-8.6.0.tar.xz
+          cd php-8.6.0
+          ./configure --prefix="$RUNNER_TEMP/php86-probe/install" --disable-all --enable-cli --disable-cgi --disable-phpdbg --enable-session --with-zlib --without-pear
+          make -j3
+          make install
+          PHP="$RUNNER_TEMP/php86-probe/install/bin/php"
+          "$PHP" -n -v
+          "$PHP" -n -r 'exit(PHP_VERSION_ID === 80600 ? 0 : 1);'
+      - name: Xdebug 3.6.0alpha1 - verified upstream tag and native smoke test
+        if: ${{ !cancelled() && steps.php.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/php86-probe"
+          git init -q xdebug
+          cd xdebug
+          git remote add origin https://github.com/xdebug/xdebug.git
+          git fetch --depth 1 origin refs/tags/3.6.0alpha1:refs/tags/3.6.0alpha1
+          test "$(git rev-parse refs/tags/3.6.0alpha1)" = 7377b07e5bef3ce7457128424c9d1334066daf79
+          test "$(git rev-parse 'refs/tags/3.6.0alpha1^{commit}')" = 653e0443683790877b99e4e7a8adedf84b8e298b
+          git checkout --detach 653e0443683790877b99e4e7a8adedf84b8e298b
+          test -z "$(git status --porcelain)"
+          P="$RUNNER_TEMP/php86-probe/install/bin"
+          "$P/phpize"
+          ./configure --enable-xdebug=shared --with-php-config="$P/php-config"
+          make -j3
+          test -s modules/xdebug.so
+          otool -L modules/xdebug.so
+          "$P/php" -n -d "zend_extension=$PWD/modules/xdebug.so" -v
+          "$P/php" -n -d "zend_extension=$PWD/modules/xdebug.so" -d xdebug.mode=develop,coverage -r 'if (!extension_loaded("xdebug") || phpversion("xdebug") !== "3.6.0alpha1" || !function_exists("xdebug_start_code_coverage")) exit(1); echo "PASS: Xdebug loaded on PHP ", PHP_VERSION, PHP_EOL;'
+          cat > smoke-coverage.php <<'PHP'
+          <?php
+          xdebug_start_code_coverage();
+          function covered_probe(): int { return 42; }
+          if (covered_probe() !== 42) exit(1);
+          $coverage = xdebug_get_code_coverage();
+          xdebug_stop_code_coverage();
+          if (empty($coverage[__FILE__])) exit(2);
+          echo "PASS: real Xdebug coverage", PHP_EOL;
+          PHP
+          "$P/php" -n -d "zend_extension=$PWD/modules/xdebug.so" -d xdebug.mode=coverage smoke-coverage.php
+      - name: MongoDB 2.5.10 - verified original archive and native smoke test
+        if: ${{ !cancelled() && steps.php.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/php86-probe"
+          lock="$GITHUB_WORKSPACE/tufrepo/php-build/profiles/8.6-darwin-arm64-sources.json"
+          python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["mongodb"]; assert p["filename"]=="mongodb-2.5.10.tgz"; print(p["sha256"]+"  "+p["filename"])' "$lock" > mongodb.sha256
+          curl --fail --location --silent --show-error --retry 2 --connect-timeout 15 --max-time 180 https://github.com/mongodb/mongo-php-driver/releases/download/2.5.10/mongodb-2.5.10.tgz -o mongodb-2.5.10.tgz
+          shasum -a 256 -c mongodb.sha256
+          tar -xf mongodb-2.5.10.tgz
+          cd mongodb-2.5.10
+          P="$RUNNER_TEMP/php86-probe/install/bin"
+          "$P/phpize"
+          ./configure --enable-mongodb=shared --with-php-config="$P/php-config"
+          make -j3
+          test -s modules/mongodb.so
+          otool -L modules/mongodb.so
+          "$P/php" -n -d "extension=$PWD/modules/mongodb.so" -r 'if (!extension_loaded("mongodb") || phpversion("mongodb") !== "2.5.10") exit(1); $id = new MongoDB\BSON\ObjectId(); if (strlen((string)$id) !== 24) exit(2); echo "PASS: MongoDB loaded and BSON ObjectId works", PHP_EOL;'
+      - name: SPX official compatibility commit - verified archive and native smoke test
+        if: ${{ !cancelled() && steps.php.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/php86-probe"
+          curl --fail --location --silent --show-error --retry 2 --connect-timeout 15 --max-time 180 https://api.github.com/repos/NoiseByNorthwest/php-spx/zipball/27c013342d2134498ba4fa7a126b4fbbf13b89e1 -o spx.zip
+          printf '%s  %s\n' daef2c9c521884b13be13e422d23e9c418534990f3c91c62ee21146c4ed47f69 spx.zip | shasum -a 256 -c -
+          mkdir spx
+          unzip -q spx.zip -d spx
+          cd spx/*
+          P="$RUNNER_TEMP/php86-probe/install/bin"
+          "$P/phpize"
+          ZLIB_DIR="$(xcrun --show-sdk-path)/usr"
+          test -f "$ZLIB_DIR/include/zlib.h"
+          ./configure --enable-spx=shared --with-php-config="$P/php-config" --with-zlib-dir="$ZLIB_DIR"
+          make -j3
+          test -s modules/spx.so
+          otool -L modules/spx.so
+          "$P/php" -n -d "extension=$PWD/modules/spx.so" -d spx.http_enabled=0 -r 'if (!extension_loaded("spx")) exit(1); echo "PASS: SPX loaded on PHP ", PHP_VERSION, PHP_EOL;'

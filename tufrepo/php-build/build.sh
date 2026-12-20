@@ -14,6 +14,27 @@ SPC_TAG=2.8.5
 EXTS="apcu,bcmath,bz2,calendar,ctype,curl,dba,dom,event,exif,fileinfo,filter,ftp,gd,gmp,iconv,imagick,imap,intl,mbstring,mbregex,mysqli,mysqlnd,opcache,openssl,opentelemetry,pcntl,pdo,pdo_mysql,pdo_pgsql,pdo_sqlite,pgsql,phar,posix,protobuf,readline,redis,session,shmop,simplexml,soap,sockets,sodium,sqlite3,swoole,sysvmsg,sysvsem,sysvshm,tokenizer,xml,xmlreader,xmlwriter,xsl,zip,zlib"
 SHARED="xdebug,mongodb,spx"
 
+# Select the compile list. Diagnostic runs are deliberately non-distributable.
+BUILD_EXTS="$EXTS"
+DIAGNOSTIC="${MARSA_PHP86_DIAGNOSTIC:-0}"
+if [ "$DIAGNOSTIC" = 1 ]; then
+    if [ "$LINE" != "8.6" ] || [ "${MARSA_SOURCE_DISCOVERY:-0}" = 1 ]; then
+        echo "FAIL: PHP 8.6 diagnostic requires 8.6 and is incompatible with discovery" >&2
+        exit 1
+    fi
+    BUILD_EXTS="${EXTS/,swoole,/,}"
+    if [ "$BUILD_EXTS" = "$EXTS" ] || [[ ",$BUILD_EXTS," == *,swoole,* ]]; then
+        echo "FAIL: diagnostic must exclude exactly Swoole" >&2
+        exit 1
+    fi
+    echo "DIAGNOSTIC ONLY: PHP 8.6 without Swoole; no release package"
+elif [ "$DIAGNOSTIC" != 0 ]; then
+    echo "FAIL: invalid diagnostic flag" >&2
+    exit 1
+fi
+# End compile list.
+
+
 case "$(uname -s)" in Linux) OS=linux ;; Darwin) OS=darwin ;; *) echo "Linux or macOS only" >&2; exit 2 ;; esac
 case "$(uname -m)" in x86_64|amd64) ARCH=amd64 ;; arm64|aarch64) ARCH=arm64 ;; *) echo "unsupported arch" >&2; exit 2 ;; esac
 
@@ -24,11 +45,13 @@ if [ "$OS" = darwin ]; then
 else
     SOURCE_LOCK="$SCRIPT_DIR/profiles/$LINE-sources.json"
 fi
-if [ "$LINE" = "8.6" ] && [ "${MARSA_SOURCE_DISCOVERY:-0}" != 1 ] && [ -f "$SOURCE_LOCK" ]; then
+if [ "$LINE" = "8.6" ] && [ "${MARSA_SOURCE_DISCOVERY:-0}" != 1 ] && [ "$DIAGNOSTIC" = 0 ] && [ -f "$SOURCE_LOCK" ]; then
     python3 "$SCRIPT_DIR/php86-compat.py" preflight "$SOURCE_LOCK"
 fi
 
 WORK="$WORK/$OS-$ARCH/$LINE"
+# Never share prepared source/buildroot state with a normal release build.
+if [ "$DIAGNOSTIC" = 1 ]; then WORK="$WORK-diagnostic"; fi
 mkdir -p "$WORK"; cd "$WORK"
 if [ ! -d spc ]; then git clone -q --depth 1 -b "$SPC_TAG" https://github.com/crazywhalecc/static-php-cli spc; fi
 cd spc
@@ -358,7 +381,28 @@ if [ "$LINE" = "8.6" ]; then
     python3 "$SCRIPT_DIR/php86-compat.py" event "$SOURCE_LOCK" "$EVENT_ROOT"
 fi
 
-$SPC build "$EXTS" --build-cli --build-fpm --build-shared="$SHARED"
+if [ "$DIAGNOSTIC" = 1 ]; then
+    # The full set was downloaded and verified, including the unused Swoole archive.
+    # Patch only the reviewed extension versions, after archive verification.
+    $SPC extract ext-imagick,ext-imap,protobuf,redis,xdebug --source-only
+    if [ "$OS" = linux ]; then
+        for source in php-src/ext/imagick php-src/ext/imap php-src/ext/protobuf php-src/ext/redis xdebug; do
+            if [ ! -w "$PWD/source/$source/config.m4" ]; then
+                sudo chown -R "$(id -u):$(id -g)" "$PWD/source/$source"
+            fi
+        done
+    fi
+    python3 "$SCRIPT_DIR/php86-compat.py" diagnostic "$SOURCE_LOCK" "$PWD/source"
+fi
+
+$SPC build "$BUILD_EXTS" --build-cli --build-fpm --build-shared="$SHARED"
+
+if [ "$DIAGNOSTIC" = 1 ]; then
+    # Run native CLI/FPM checks without creating a distribution candidate.
+    bash "$SCRIPT_DIR/diagnostic-smoke.sh" "$PWD/buildroot" "$BUILD_EXTS" | tee "$OUT/diagnostic-smoke.txt"
+    echo "DIAGNOSTIC COMPLETE: no release package" | tee -a "$OUT/diagnostic-smoke.txt"
+    exit 0
+fi
 
 # Package and verify the compiled PHP distribution.
 bash "$SCRIPT_DIR/package.sh" "$PWD/buildroot" "$OUT" "$EXTS"

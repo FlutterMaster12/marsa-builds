@@ -69,7 +69,7 @@ DIAGNOSTIC_PATCHES = {
         'redis_array_impl.c': ('36d57460ed0f17d4983b6cb1e8bbbc2eb58d753ba53c75f0ca1975de32cbaebf', 'f4b0c9ffc12c5c84bd4fa1845eb89531e40c616dc1abcd246e2b25691b5de277'),
         'redis_cluster.c': ('1042084e3365ef125dd47cac11f09f156598b4fa9da646f2ca0b8b099f164c17', 'bbd023c31d7e9caa9d474ea94606a5a619fa2c85f768dbdcd8672e7b163b7892'),
         'redis_commands.c': ('c1165944ca2da869c548b875dd22ba261e0ce09430bda4deb85f47acb5670ee6', 'ebea885133e69a43a9e2947b805f2d848bf3b3de8a7e25faaadd496b95a0c571'),
-        'redis_session.c': ('dc7e17517cc5d3b830088e0464758f4e31ff889a258cb8d6feed9b8300c91c26', 'c152b881e22bf92b5d77495a3e0af1e0941e32f049b918c3b2a6ff501e13b369'),
+        'redis_session.c': ('dc7e17517cc5d3b830088e0464758f4e31ff889a258cb8d6feed9b8300c91c26', 'b4fdcaa22966d007ca136faaa8e93f6cfddd2b4c4a1554a3f53198bc4ef8c23b'),
         'sentinel_library.c': ('4e299eea11386a49bb6d675e7632a8aa86335e7a7e64b9cb00ef72dc9a04f100', 'cf95d050b766571ad05631198d562d94c85b8991f5f03a2b1d076d3583910fb2'),
     }),
     'xdebug': ('954e56021668121ecc50b92d2ad1ce945f22ecf81ffc5bb5835219485b12ef5f', 'xdebug', {
@@ -105,6 +105,17 @@ def diagnostic_replacements(name, data):
     if name in ("php-src/ext/redis/library.c", "php-src/ext/redis/library.h"):
         data = data.replace(b"redis_pool_spprintf(RedisSock *redis_sock, char *fmt,",
                             b"redis_pool_spprintf(RedisSock *redis_sock, const char *fmt,")
+    if name == "php-src/ext/redis/redis_session.c":
+        # PHP 8.6's PS_OPEN_ARGS passes zend_string* instead of const char*.
+        # Both regular and cluster session handlers must read the string
+        # bytes, not the struct itself (as in upstream phpredis develop).
+        for old, new in (
+            (b"strlen(save_path)", b"ZSTR_LEN(save_path)"),
+            (b"save_path[", b"ZSTR_VAL(save_path)["),
+            (b"save_path+i", b"ZSTR_VAL(save_path)+i"),
+            (b"estrdup(save_path)", b"estrdup(ZSTR_VAL(save_path))"),
+        ):
+            data = data.replace(old, new)
     if name == "xdebug/src/base/base.c":
         # Internal arg_info names are zend_string* in PHP 8.6.
         data = data.replace(b"zdata->func->internal_function.arg_info[i].name,",

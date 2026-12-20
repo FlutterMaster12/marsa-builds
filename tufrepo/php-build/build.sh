@@ -17,6 +17,17 @@ SHARED="xdebug,mongodb,spx"
 case "$(uname -s)" in Linux) OS=linux ;; Darwin) OS=darwin ;; *) echo "Linux or macOS only" >&2; exit 2 ;; esac
 case "$(uname -m)" in x86_64|amd64) ARCH=amd64 ;; arm64|aarch64) ARCH=arm64 ;; *) echo "unsupported arch" >&2; exit 2 ;; esac
 
+# Stop known unsupported reviewed inputs before provisioning or downloading.
+# Download-only discovery remains available to review a replacement source.
+if [ "$OS" = darwin ]; then
+    SOURCE_LOCK="$SCRIPT_DIR/profiles/$LINE-darwin-$ARCH-sources.json"
+else
+    SOURCE_LOCK="$SCRIPT_DIR/profiles/$LINE-sources.json"
+fi
+if [ "$LINE" = "8.6" ] && [ "${MARSA_SOURCE_DISCOVERY:-0}" != 1 ] && [ -f "$SOURCE_LOCK" ]; then
+    python3 "$SCRIPT_DIR/php86-compat.py" preflight "$SOURCE_LOCK"
+fi
+
 WORK="$WORK/$OS-$ARCH/$LINE"
 mkdir -p "$WORK"; cd "$WORK"
 if [ ! -d spc ]; then git clone -q --depth 1 -b "$SPC_TAG" https://github.com/crazywhalecc/static-php-cli spc; fi
@@ -130,13 +141,8 @@ GNU_PY
     done <<< "$GNU_URLS"
 fi
 
-# The reviewed source lock of THIS platform. Every source is verified against it
-# (verify-sources.py): set, type, filename, SHA-256, Git commit and clean tree.
-if [ "$OS" = darwin ]; then
-    SOURCE_LOCK="$SCRIPT_DIR/profiles/$LINE-darwin-$ARCH-sources.json"
-else
-    SOURCE_LOCK="$SCRIPT_DIR/profiles/$LINE-sources.json"
-fi
+# The reviewed source lock of THIS platform was selected above. Every source
+# is verified against it (set, type, filename, SHA-256, Git commit, clean tree).
 # StaticPHP fetches many sources at "latest", so any upstream release breaks the
 # reviewed lock. Fetch each one as the exact file the lock names instead.
 if [ -f "$SOURCE_LOCK" ]; then
@@ -341,6 +347,16 @@ fi
 bash "$SCRIPT_DIR/apply-patch.sh" \
   "$PWD/source/imap" \
   "$SCRIPT_DIR/patches/imap-c-client.patch"
+
+# Only patch verified, extracted Event sources; keep the archive and lock intact.
+if [ "$LINE" = "8.6" ]; then
+    $SPC extract ext-event --source-only
+    EVENT_ROOT="$PWD/source/php-src/ext/event"
+    if [ "$OS" = linux ] && [ ! -w "$EVENT_ROOT/php8/src/util.h" ]; then
+        sudo chown -R "$(id -u):$(id -g)" "$EVENT_ROOT"
+    fi
+    python3 "$SCRIPT_DIR/php86-compat.py" event "$SOURCE_LOCK" "$EVENT_ROOT"
+fi
 
 $SPC build "$EXTS" --build-cli --build-fpm --build-shared="$SHARED"
 

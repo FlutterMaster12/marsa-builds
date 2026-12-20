@@ -10,11 +10,12 @@ on:
         description: Existing PHP 8.4 build run for integration
         default: '47186425623'
       mode:
-        description: "Download-only discovery, verified build or integration"
+        description: "Download-only discovery, verified build or PHP 8.6 diagnostic"
         type: choice
         options:
           - discover
           - build
+          - diagnose
         default: discover
       lines:
         description: "PHP lines (JSON list)"
@@ -35,12 +36,14 @@ jobs:
         os: ${{ fromJSON(inputs.platforms) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    env:
+      MARSA_PHP86_DIAGNOSTIC: ${{ (inputs.mode == 'diagnose' || (inputs.mode == 'build' && github.ref_name == 'fix/php86-diagnostic-no-swoole')) && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - name: Cache StaticPHP sources and tools
         uses: actions/cache@v4
         with:
-          path: ~/.cache/marsa-php-build/*/${{ matrix.line }}/spc/downloads
+          path: ~/.cache/marsa-php-build/*/${{ matrix.line }}${{ env.MARSA_PHP86_DIAGNOSTIC == '1' && '-diagnostic' || '' }}/spc/downloads
           key: spc-dl-${{ matrix.os }}-${{ matrix.line }}-${{ hashFiles('tufrepo/php-build/**') }}
       - name: Prepare PHP
         env:
@@ -51,10 +54,10 @@ jobs:
       # The downloaded sources, for building Linux on a machine whose connection to
       # GitHub drops: the local build still verifies every file against the reviewed list.
       - name: Pack sources (Linux)
-        if: always() && runner.os == 'Linux'
+        if: always() && runner.os == 'Linux' && env.MARSA_PHP86_DIAGNOSTIC != '1'
         run: tar -C "$HOME/.cache/marsa-php-build/linux-amd64/${{ matrix.line }}/spc" -czf "$RUNNER_TEMP/php-sources.tar.gz" downloads
       - uses: actions/upload-artifact@v4
-        if: always() && runner.os == 'Linux'
+        if: always() && runner.os == 'Linux' && env.MARSA_PHP86_DIAGNOSTIC != '1'
         with:
           name: php-sources-${{ matrix.line }}-${{ matrix.os }}
           path: ${{ runner.temp }}/php-sources.tar.gz
@@ -69,9 +72,17 @@ jobs:
         with:
           name: php-diagnostics-${{ matrix.line }}-${{ matrix.os }}
           path: |
-            ~/.cache/marsa-php-build/*/${{ matrix.line }}/spc/log/
-            ~/.cache/marsa-php-build/*/${{ matrix.line }}/spc/source/php-src/config.log
+            ~/.cache/marsa-php-build/*/${{ matrix.line }}*/spc/log/
+            ~/.cache/marsa-php-build/*/${{ matrix.line }}*/spc/source/php-src/config.log
       - uses: actions/upload-artifact@v4
+        if: success() && env.MARSA_PHP86_DIAGNOSTIC == '1'
+        with:
+          name: php86-diagnostic-${{ matrix.os }}
+          path: ${{ runner.temp }}/out/diagnostic-smoke.txt
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: env.MARSA_PHP86_DIAGNOSTIC != '1'
         with:
           name: php-${{ matrix.line }}-${{ matrix.os }}
           path: |

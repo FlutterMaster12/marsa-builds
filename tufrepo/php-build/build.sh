@@ -176,6 +176,14 @@ if [ ! -f "$SOURCE_LOCK" ] && [ "${MARSA_SOURCE_DISCOVERY:-0}" != 1 ]; then
     exit 1
 fi
 
+# Use only the documented upstream PHP 8.6 SPX source for the diagnostic.
+# Create a distinct derived lock; the release locks and checksum checks stay unchanged.
+if [ "$DIAGNOSTIC" = 1 ]; then
+    DIAGNOSTIC_LOCK="$PWD/marsa-php86-diagnostic-sources.json"
+    python3 "$SCRIPT_DIR/php86-compat.py" diagnostic-spx-lock "$SOURCE_LOCK" config/source.json "$DIAGNOSTIC_LOCK"
+    SOURCE_LOCK="$DIAGNOSTIC_LOCK"
+fi
+
 # Drop cached downloads that are not the reviewed file (for example an alternative
 # mirror used after a dropped connection), so they are fetched again from the source.
 REVIEWED="$SOURCE_LOCK"

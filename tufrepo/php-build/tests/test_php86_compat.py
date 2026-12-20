@@ -94,7 +94,9 @@ class PHP86Diagnostic(unittest.TestCase):
         self.assertIn('--for-extensions="$EXTS,$SHARED"', BUILD)
         self.assertIn('$SPC build "$BUILD_EXTS"', BUILD)
         verify = BUILD.index('verify-sources.py" "$PWD/downloads"')
-        diagnostic = BUILD.index('php86-compat.py" diagnostic')
+        diagnostic = BUILD.index('php86-compat.py" diagnostic "$SOURCE_LOCK"')
+        pin = BUILD.index('php86-compat.py" diagnostic-spx-lock')
+        self.assertLess(pin, BUILD.index('$SPC download'))
         build = BUILD.index('$SPC build "$BUILD_EXTS"')
         no_package = BUILD.index('DIAGNOSTIC COMPLETE: no release package')
         package = BUILD.index('package.sh" "$PWD/buildroot"')
@@ -112,3 +114,31 @@ class PHP86Diagnostic(unittest.TestCase):
                                     capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("unreviewed PHP 8.6 diagnostic source", result.stderr)
+
+    def test_diagnostic_spx_uses_only_official_reviewed_commit(self):
+        for source_lock in (HERE / "profiles").glob("8.6*sources.json"):
+            with self.subTest(lock=source_lock.name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                original = json.loads(source_lock.read_text())
+                config = root / "source.json"
+                derived = root / "diagnostic.json"
+                config.write_text(json.dumps({"spx": {
+                    "type": "pie", "repo": "noisebynorthwest/php-spx",
+                    "path": "php-src/ext/spx",
+                    "license": {"type": "file", "path": "LICENSE"}
+                }}))
+                for _ in range(2):
+                    result = subprocess.run([sys.executable, str(HELPER),
+                        "diagnostic-spx-lock", str(source_lock), str(config), str(derived)],
+                        capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    locked = json.loads(derived.read_text())
+                    self.assertEqual(set(locked), set(original))
+                    self.assertEqual({k:v for k,v in locked.items() if k != "spx"},
+                                     {k:v for k,v in original.items() if k != "spx"})
+                    self.assertEqual(json.loads(source_lock.read_text()), original)
+                    spx = json.loads(config.read_text())["spx"]
+                    self.assertEqual(spx["url"], "https://api.github.com/repos/NoiseByNorthwest/php-spx/zipball/27c013342d2134498ba4fa7a126b4fbbf13b89e1")
+                    self.assertEqual(spx["filename"], locked["spx"]["filename"])
+                    self.assertEqual(spx["license"], {"type": "file", "path": "LICENSE"})
+                    self.assertEqual(locked["spx"]["sha256"], "daef2c9c521884b13be13e422d23e9c418534990f3c91c62ee21146c4ed47f69")

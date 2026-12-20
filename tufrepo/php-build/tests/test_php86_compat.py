@@ -36,7 +36,7 @@ class PHP86Compatibility(unittest.TestCase):
         self.assertIn('${MARSA_SOURCE_DISCOVERY:-0}', BUILD[:guard])
         patch = BUILD.index('php86-compat.py" event')
         self.assertLess(BUILD.index('verify-sources.py" "$PWD/downloads"'), patch)
-        self.assertLess(patch, BUILD.index('$SPC build "$EXTS"'))
+        self.assertLess(patch, BUILD.index('$SPC build "$BUILD_EXTS"'))
         self.assertIn('$SPC extract ext-event --source-only', BUILD[:patch])
 
     def test_event_replaces_removed_apis_and_is_idempotent(self):
@@ -64,3 +64,51 @@ class PHP86Compatibility(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("unexpected Event source", result.stderr)
             self.assertEqual((root / "php8/classes/buffer.c").read_text(), "zval_ptr_dtor_nogc(zdata);\n")
+
+
+class PHP86Diagnostic(unittest.TestCase):
+    def test_only_diagnostic_excludes_swoole(self):
+        # Exercise the actual early mode-selection block without cloning SPC.
+        import re
+        block = re.search(r"^# Select the compile list\..*?^# End compile list\.$",
+                          BUILD, re.M | re.S).group()
+        original = "apcu,event,swoole,redis"
+        for line, mode, discovery, expected in [
+            ("8.6", "0", "0", original),
+            ("8.6", "1", "0", "apcu,event,redis"),
+            ("8.5", "1", "0", None),
+            ("8.6", "1", "1", None),
+        ]:
+            with self.subTest(line=line, mode=mode, discovery=discovery):
+                result = subprocess.run(["bash", "-euo", "pipefail", "-c",
+                    'LINE="$1"; MARSA_PHP86_DIAGNOSTIC="$2"; MARSA_SOURCE_DISCOVERY="$3"; EXTS="$4";\n'
+                    + block + '\nprintf "%s\\n" "$BUILD_EXTS"',
+                    "select", line, mode, discovery, original], capture_output=True, text=True)
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip().splitlines()[-1], expected)
+
+    def test_diagnostic_never_packages_and_keeps_source_verification(self):
+        self.assertIn('--for-extensions="$EXTS,$SHARED"', BUILD)
+        self.assertIn('$SPC build "$BUILD_EXTS"', BUILD)
+        verify = BUILD.index('verify-sources.py" "$PWD/downloads"')
+        diagnostic = BUILD.index('php86-compat.py" diagnostic')
+        build = BUILD.index('$SPC build "$BUILD_EXTS"')
+        no_package = BUILD.index('DIAGNOSTIC COMPLETE: no release package')
+        package = BUILD.index('package.sh" "$PWD/buildroot"')
+        self.assertTrue(verify < diagnostic < build < no_package < package)
+        self.assertIn("exit 0", BUILD[no_package:package])
+        workflow = (HERE.parent.parent / ".github/workflows/php-build.yml").read_text()
+        self.assertIn("MARSA_PHP86_DIAGNOSTIC:", workflow)
+        self.assertIn("php86-diagnostic-", workflow)
+
+    def test_diagnostic_patch_unknown_sources_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "sources.json"
+            lock.write_text(json.dumps({"ext-imagick": {"sha256": "a" * 64}}))
+            result = subprocess.run([sys.executable, str(HELPER), "diagnostic", str(lock), tmp],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("unreviewed PHP 8.6 diagnostic source", result.stderr)

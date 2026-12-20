@@ -139,6 +139,33 @@ def patch_diagnostic(lock, root):
     print("PASS: reviewed PHP 8.6 diagnostic extension replacements")
 
 
+def prepare_diagnostic_spx_lock(lock, config_path, output_path):
+    # SPX v0.4.22 explicitly rejects PHP 8.6. Use the official v0.5
+    # compatibility merge commit (PR #353), not an unreviewed fork or an
+    # edited version check. The development source is diagnostic-only.
+    old = lock.get("spx", {})
+    if old.get("sha256") != "37407e60b6966b9b8d2e170298c9e5538f9cc271077cca5e3119ef42d3f2bf47":
+        sys.exit("FAIL: unexpected original SPX archive lock")
+    commit = "27c013342d2134498ba4fa7a126b4fbbf13b89e1"
+    filename = "php-spx-" + commit + ".zip"
+    lock["spx"] = {
+        "type": "archive", "filename": filename,
+        "sha256": "daef2c9c521884b13be13e422d23e9c418534990f3c91c62ee21146c4ed47f69",
+    }
+    config = json.loads(config_path.read_text())
+    source = config["spx"]
+    if (source.get("path") != "php-src/ext/spx" or
+            source.get("license") != {"type": "file", "path": "LICENSE"}):
+        sys.exit("FAIL: SPX extraction or licence configuration changed")
+    new = {k: v for k, v in source.items() if k not in ("type", "repo", "url", "filename")}
+    new.update(type="url", filename=filename,
+               url="https://api.github.com/repos/NoiseByNorthwest/php-spx/zipball/" + commit)
+    config["spx"] = new
+    output_path.write_text(json.dumps(lock, indent=2) + "\n")
+    config_path.write_text(json.dumps(config, indent=4) + "\n")
+    print("DIAGNOSTIC SPX: official v0.5 source at", commit)
+
+
 if __name__ == "__main__":
     action, lock_path, *args = sys.argv[1:]
     lock = json.loads(Path(lock_path).read_text())
@@ -148,5 +175,8 @@ if __name__ == "__main__":
         patch_event(lock, Path(args[0]))
     elif action == "diagnostic" and len(args) == 1:
         patch_diagnostic(lock, Path(args[0]))
+    elif action == "diagnostic-spx-lock" and len(args) == 2:
+        prepare_diagnostic_spx_lock(lock, Path(args[0]), Path(args[1]))
     else:
-        sys.exit("usage: php86-compat.py preflight LOCK | event LOCK EVENT_ROOT | diagnostic LOCK SOURCE_ROOT")
+        sys.exit("usage: php86-compat.py preflight LOCK | event LOCK EVENT_ROOT | "
+                 "diagnostic LOCK SOURCE_ROOT | diagnostic-spx-lock LOCK CONFIG OUTPUT")

@@ -104,13 +104,18 @@ mariadb)
      --without-zlib --without-brotli --without-zstd --without-libintl-prefix --without-libiconv-prefix \
      && make -j"$JOBS" && make install)
   unset CPPFLAGS LDFLAGS   # PKG_CONFIG_LIBDIR stays: cmake reads the GnuTLS version from gnutls.pc
-  GNUTLS_LIBS="$DEPS/lib/libgnutls.a;$DEPS/lib/libhogweed.a;$DEPS/lib/libnettle.a;$DEPS/lib/libtasn1.a;$DEPS/lib/libgmp.a;-liconv;-framework Security;-framework CoreFoundation"
+  # Only files go into the library list: Connector/C's plugin rules treat each entry as a
+  # file to make (run 50750577896: "No rule to make target -liconv"). The system libraries
+  # static GnuTLS needs (iconv, Security, CoreFoundation) go in as linker flags instead.
+  GNUTLS_LIBS="$DEPS/lib/libgnutls.a;$DEPS/lib/libhogweed.a;$DEPS/lib/libnettle.a;$DEPS/lib/libtasn1.a;$DEPS/lib/libgmp.a"
+  SYS_LINK="-liconv -framework Security -framework CoreFoundation"
   mkdir build && cd build
   cmake "../mariadb-$VER" -G "Unix Makefiles" \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX="$STAGE" -DINSTALL_LAYOUT=STANDALONE \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DBISON_EXECUTABLE="$BISON" \
     -DCMAKE_IGNORE_PREFIX_PATH="$(brew --prefix)" -DCMAKE_PREFIX_PATH="$DEPS" -DPKG_CONFIG_EXECUTABLE="$(brew --prefix)/bin/pkg-config" \
     -DCONC_WITH_SSL=GNUTLS -DGNUTLS_INCLUDE_DIR="$DEPS/include" -DGNUTLS_LIBRARY="$GNUTLS_LIBS" \
+    -DCMAKE_EXE_LINKER_FLAGS="$SYS_LINK" -DCMAKE_SHARED_LINKER_FLAGS="$SYS_LINK" -DCMAKE_MODULE_LINKER_FLAGS="$SYS_LINK" \
     -DNETTLE_INCLUDE_DIR="$DEPS/include" -DNETTLE_LIBRARY="$DEPS/lib/libnettle.a" \
     -DHOGWEED_INCLUDE_DIR="$DEPS/include" -DHOGWEED_LIBRARY="$DEPS/lib/libhogweed.a" \
     -DWITH_SSL=bundled -DWITH_PCRE=bundled -DWITH_ZLIB=bundled -DWITH_LIBFMT=bundled \
@@ -119,7 +124,7 @@ mariadb)
     -DPLUGIN_S3=NO -DPLUGIN_OQGRAPH=NO -DPLUGIN_AUTH_GSSAPI=NO -DPLUGIN_AUTH_GSSAPI_CLIENT=OFF \
     -DPLUGIN_PROVIDER_LZ4=NO -DPLUGIN_PROVIDER_LZO=NO -DPLUGIN_PROVIDER_SNAPPY=NO -DPLUGIN_PROVIDER_BZIP2=NO -DPLUGIN_PROVIDER_LZMA=NO \
     -DWITH_SAFEMALLOC=OFF -DMYSQL_MAINTAINER_MODE=OFF
-  make -j"$JOBS"
+  make -j"$JOBS" -k   # -k: one run shows every failing target, not just the first
   make install
   rm -rf "$STAGE/mysql-test" "$STAGE/mariadb-test" "$STAGE/sql-bench" "$STAGE/man"
   # GPLv2: the licence ships with the binaries; the source is the pinned archive above.
@@ -140,6 +145,10 @@ mariadb)
   PID=$!
   for _ in $(seq 1 100); do "$STAGE/bin/mariadb" -h127.0.0.1 -P"$P" -uroot -psmoke -e "select 1" >/dev/null 2>&1 && break; sleep 0.3; done
   test "$("$STAGE/bin/mariadb" -h127.0.0.1 -P"$P" -uroot -psmoke -N -e "select version()")" != ""
+  # The client's TLS (static GnuTLS) must actually work against the server (wolfSSL).
+  CIPHER=$("$STAGE/bin/mariadb" -h127.0.0.1 -P"$P" -uroot -psmoke --ssl -N -e "show status like 'Ssl_cipher'" | cut -f2)
+  test -n "$CIPHER" || { echo "client TLS did not work" >&2; exit 1; }
+  echo "PASS: client TLS works ($CIPHER)"
   kill "$PID"; wait "$PID" 2>/dev/null || true
   COMPONENTS="mariadb"
   ;;

@@ -74,10 +74,45 @@ mariadb)
   tar -xzf "$SRC"
   command -v bison >/dev/null && bison --version | head -1
   BISON=$(brew --prefix bison 2>/dev/null)/bin/bison   # build machine only
+  # Connector/C (the client library and its auth plugins) needs GnuTLS when the
+  # server uses the bundled wolfSSL. Left alone, cmake finds Homebrew's GnuTLS,
+  # nettle and zstd on the runner, and the package then needs Homebrew (run
+  # 49992312449). Build GnuTLS and its dependencies statically from pinned
+  # sources, and keep Homebrew out of cmake's search paths.
+  DEPS="$WORK/deps"; mkdir -p "$DEPS"
+  export MACOSX_DEPLOYMENT_TARGET=12.0 PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig"
+  export CPPFLAGS="-I$DEPS/include" LDFLAGS="-L$DEPS/lib"
+  dep() {   # dep <url> <archive>: download, check the reviewed pin, unpack
+    fetch "$1" "$2"
+    local want; want=$(awk -v f="$2" '$2==f {print $1}' "$SCRIPT_DIR/sources.sha256")
+    test -n "$want" && test "$(sha "$2")" = "$want" || { echo "sha256 mismatch or no pin for $2" >&2; exit 1; }
+    echo "PASS: $2 matches its reviewed pin"
+    tar -xf "$2"
+  }
+  dep https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz gmp-6.3.0.tar.xz
+  dep https://ftp.gnu.org/gnu/nettle/nettle-3.10.2.tar.gz nettle-3.10.2.tar.gz
+  dep https://ftp.gnu.org/gnu/libtasn1/libtasn1-4.21.0.tar.gz libtasn1-4.21.0.tar.gz
+  dep https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.14.tar.xz gnutls-3.8.14.tar.xz
+  GMP_FAT=""; [ "$ARCH" = amd64 ] && GMP_FAT=--enable-fat   # not tuned to the build machine's CPU
+  (cd gmp-6.3.0 && ./configure --prefix="$DEPS" --disable-shared --enable-static --with-pic $GMP_FAT && make -j"$JOBS" && make install)
+  (cd nettle-3.10.2 && ./configure --prefix="$DEPS" --libdir="$DEPS/lib" --disable-shared --enable-static \
+     --disable-documentation --disable-openssl && make -j"$JOBS" && make install)
+  (cd libtasn1-4.21.0 && ./configure --prefix="$DEPS" --disable-shared --enable-static --disable-doc && make -j"$JOBS" && make install)
+  (cd gnutls-3.8.14 && GMP_CFLAGS="-I$DEPS/include" GMP_LIBS="$DEPS/lib/libgmp.a" ./configure --prefix="$DEPS" \
+     --disable-shared --enable-static --disable-tools --disable-doc --disable-tests --disable-cxx --disable-libdane \
+     --disable-nls --with-included-unistring --without-p11-kit --without-idn --without-tpm --without-tpm2 \
+     --without-zlib --without-brotli --without-zstd --without-libintl-prefix --without-libiconv-prefix \
+     && make -j"$JOBS" && make install)
+  unset CPPFLAGS LDFLAGS   # PKG_CONFIG_LIBDIR stays: cmake reads the GnuTLS version from gnutls.pc
+  GNUTLS_LIBS="$DEPS/lib/libgnutls.a;$DEPS/lib/libhogweed.a;$DEPS/lib/libnettle.a;$DEPS/lib/libtasn1.a;$DEPS/lib/libgmp.a;-liconv;-framework Security;-framework CoreFoundation"
   mkdir build && cd build
   cmake "../mariadb-$VER" -G "Unix Makefiles" \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX="$STAGE" -DINSTALL_LAYOUT=STANDALONE \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DBISON_EXECUTABLE="$BISON" \
+    -DCMAKE_IGNORE_PREFIX_PATH="$(brew --prefix)" -DCMAKE_PREFIX_PATH="$DEPS" -DPKG_CONFIG_EXECUTABLE="$(brew --prefix)/bin/pkg-config" \
+    -DCONC_WITH_SSL=GNUTLS -DGNUTLS_INCLUDE_DIR="$DEPS/include" -DGNUTLS_LIBRARY="$GNUTLS_LIBS" \
+    -DNETTLE_INCLUDE_DIR="$DEPS/include" -DNETTLE_LIBRARY="$DEPS/lib/libnettle.a" \
+    -DHOGWEED_INCLUDE_DIR="$DEPS/include" -DHOGWEED_LIBRARY="$DEPS/lib/libhogweed.a" \
     -DWITH_SSL=bundled -DWITH_PCRE=bundled -DWITH_ZLIB=bundled -DWITH_LIBFMT=bundled \
     -DWITH_UNIT_TESTS=OFF -DCONC_WITH_UNIT_TESTS=OFF -DWITH_EMBEDDED_SERVER=OFF -DWITH_MARIABACKUP=OFF \
     -DPLUGIN_ROCKSDB=NO -DPLUGIN_MROONGA=NO -DPLUGIN_SPIDER=NO -DPLUGIN_CONNECT=NO -DPLUGIN_COLUMNSTORE=NO \
@@ -86,10 +121,16 @@ mariadb)
     -DWITH_SAFEMALLOC=OFF -DMYSQL_MAINTAINER_MODE=OFF
   make -j"$JOBS"
   make install
-  rm -rf "$STAGE/mysql-test" "$STAGE/sql-bench" "$STAGE/man"
+  rm -rf "$STAGE/mysql-test" "$STAGE/mariadb-test" "$STAGE/sql-bench" "$STAGE/man"
   # GPLv2: the licence ships with the binaries; the source is the pinned archive above.
   test -s "$STAGE/COPYING" || cp "../mariadb-$VER/COPYING" "$STAGE/COPYING"
   printf 'MariaDB %s built by Marsa from the unmodified source\nhttps://archive.mariadb.org/mariadb-%s/source/mariadb-%s.tar.gz\nsha256 %s\n' "$VER" "$VER" "$VER" "$GOT" > "$STAGE/SOURCE.txt"
+  # GnuTLS, nettle, GMP and libtasn1 (LGPL) are linked statically into the client library and plugins.
+  mkdir -p "$STAGE/licenses"
+  for d in gmp-6.3.0 nettle-3.10.2 libtasn1-4.21.0 gnutls-3.8.14; do
+    for f in "../$d"/COPYING* "../$d"/LICENSE*; do [ -f "$f" ] && cp "$f" "$STAGE/licenses/$d-$(basename "$f")"; done
+    printf '%s (static, unmodified): sha256 %s\n' "$d" "$(awk -v f="$d" 'index($2, f".tar")==1 {print $1}' "$SCRIPT_DIR/sources.sha256")" >> "$STAGE/SOURCE.txt"
+  done
   # Smoke test: create a data folder, set a password over --bootstrap, query.
   D="$WORK/data"; P=$((23000 + RANDOM % 1000))
   "$STAGE/scripts/mariadb-install-db" --no-defaults --basedir="$STAGE" --datadir="$D" --auth-root-authentication-method=normal --skip-test-db
@@ -106,7 +147,7 @@ mariadb)
 esac
 
 # Only system libraries (no Homebrew paths).
-BAD=$(find "$STAGE" -type f -perm -u+x -exec sh -c 'file "$1" | grep -q Mach-O && otool -L "$1" | tail -n +2' _ {} \; | grep -Ev '^\s*(/usr/lib/|/System/|@rpath|@loader_path|@executable_path)' || true)
+BAD=$(find "$STAGE" -type f -perm -u+x -exec sh -c 'file "$1" | grep -q Mach-O && otool -L "$1" | tail -n +2 | sed "s|^|$1: |"' _ {} \; | grep -Ev ':\s*(/usr/lib/|/System/|@rpath|@loader_path|@executable_path)' || true)
 if [ -n "$BAD" ]; then echo "non-system libraries:"; echo "$BAD"; exit 1; fi
 echo "PASS: only system libraries"
 

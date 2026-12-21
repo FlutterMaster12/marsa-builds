@@ -4,3 +4,9 @@ f7e927534aaeb3a5f4410375c3e6f2f0c1b9257db8bc573e68f9e2dbb11344f4  valkey-8.1.9.t
 7d7232acd1b8a49b4e05d07a00b3ca8c801ae06ab633ca6a3423bc5f385ab7ee  valkey-9.1.1.tar.gz
 # MariaDB: also listed in archive.mariadb.org sha256sums.txt (checked 2026-12-17); both must match.
 77d62a86477d5b836da960f5228eb4e13458692ab775f2ad95d55fd4a4d3b117  mariadb-11.8.10.tar.gz
+# MariaDB on macOS: GnuTLS and its dependencies, linked statically into Connector/C (build.sh).
+# Verified 2026-12-21: good GPG signature, and the same file from ftp.gnu.org/gnupg.org and a second mirror.
+a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898  gmp-6.3.0.tar.xz
+fe9ff51cb1f2abb5e65a6b8c10a92da0ab5ab6eaf26e7fc2b675c45f1fb519b5  nettle-3.10.2.tar.gz
+1d8a444a223cc5464240777346e125de51d8e6abf0b8bac742ac84609167dc87  libtasn1-4.21.0.tar.gz
+7e2d258071f5db9620aa7ff34259331d004f7beafa3eb18560cfaf60acfbf02a  gnutls-3.8.14.tar.xz
